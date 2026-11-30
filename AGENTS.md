@@ -225,10 +225,10 @@ Settings.
 ## Page navigation
 
 The room-picker page has no drawer. A `<nav aria-label="Pages">` of tabs
-(Listen, Frame, Gallery, Climate, Garage, Settings) is fixed to the bottom on a phone
+(Listen, Frame, Gallery, Climate, Garage, Litter, Settings) is fixed to the bottom on a phone
 and becomes a vertical left rail in the 800x480 kiosk media query. The URL hash
 is the screen: `#listen` (home), `#frame` and `#frame/<id>`, `#gallery`,
-`#climate`, `#garage`, `#settings`. `#art` and `#art/...` are aliases of `#gallery`. The
+`#climate`, `#garage`, `#litter`, `#settings`. `#art` and `#art/...` are aliases of `#gallery`. The
 rules are pure in `nav-model.js` (`resolveScreen`, `visibleTabs`,
 `frameTabVisible`, tests in `tests/js/nav-model.test.js`); `rooms.js` applies
 them on load and on `hashchange`, and rewrites the hash with `replaceState`
@@ -349,18 +349,60 @@ seen yet. Check the card before trying again." After a command the page polls ev
 Both POSTs carry `X-Snaphouse: 1`. UI copy never says ESPHome, board, ntfy, API or homebody.
 The wall panel is the one exception to the hub-decided confirm: its button is always two taps (see Panel layout), and its second tap sends the command straight away.
 
-## Litter box
+## Litter tab
 
-The litter box (a Whisker Litter-Robot 5) is homebody's litter module; the page half (card, tile,
-Settings sign-in) is coming in a later PR. The contract (the `litter` key of `/homebody.json`, the
-three `/api/homebody/litter/` endpoints, error codes, origin rules) is in `docs/cross-repo-features.md`,
-and `tests/js/fixtures/homebody-litter.json` is a byte copy of homebody's sample that
-`tests/js/litter-fixture.test.js` pins. The module is off until the hub's local config enables it, and
-the `litter` key is then `null`. Sign-in and sign-out work from the house only (a tunnel request gets
-403). No routing change was needed: `/api/homebody/` is a prefix match. UI copy never says Litter-Robot,
-homebody or API. Whisker may appear only in homebody's error sentences, which the page shows as written
-("Whisker did not accept that sign-in" and the like), and in the Settings sign-in section, where the owner
-needs to know it is the Whisker account.
+The litter box (a Whisker Litter-Robot 5) is homebody's litter module; this is the page half. The contract (the
+`litter` key of `/homebody.json`, the three `/api/homebody/litter/` endpoints, error codes, origin rules) is in
+`docs/cross-repo-features.md`, and `tests/js/fixtures/homebody-litter.json` is a byte copy of homebody's sample that
+`tests/js/litter-fixture.test.js` pins. The module is off until the hub's local config enables it, and the `litter`
+key is then `null`. No routing change was needed: `/api/homebody/` is a prefix match.
+
+The rules are pure in `litter-model.js` (`parseLitterText` returns null for a missing, null or unusable block, which
+hides the tab; a signed-out block still parses so the tab can say "Sign in under Settings"; `litterView`,
+`settingsFromDoc`, `changedCommands`, `commandBody`, `commandOutcome`, `errorLine`, `signInBody`, `checkSignIn`,
+`signInOutcome`, `sparkline`, `pollMs`, `afterCommandPoll`; tests in `tests/js/litter-model.test.js` against the
+fixture). `litter-card.js` draws the static markup in `index.html` (`#screen-litter`, `#litter-signin`) and runs the
+flows; `rooms.js` only keeps `state.litter`, polls it (every 15 s while the Litter tab shows and once a minute
+elsewhere, through `page-timers.js`; `litterTabVisible` and `litterPollShown` in `nav-model.js` and
+`desktop-model.js`) and passes the card its hooks. `#litter` falls back to Listen while the tab is hidden. The tab
+sits between Garage and Settings on the phone bar and the desktop rail.
+
+The card (phone and desktop; desktop is two columns like Garage): the state word colored by tone (ok green, busy
+accent, warn yellow, offline grey) with an online dot, Waste drawer and Litter bars (the drawer bar turns yellow
+from 90 percent), a facts line (last clean, cycles today, wait), Clean now and Empty drawer reset, then Robot
+settings (night light Auto/On/Off, brightness, Panel lock, Sleep mode with its window, wait time 3/7/15/25/30,
+volume), Cats (latest weight, a trend sparkline only from two readings, last visit) and Recent. Offline (Whisker
+unreachable, or the robot offline) shows a grey "Offline", "Last seen N min ago" and disables every control; signed
+out shows "Not signed in" with one line, "Sign in under Settings", and a link to Settings. Sleep mode is read-only
+when `sleep.toggle_ok` is false (the schedule differs by day; the window reads "varies by day").
+
+Commands: Clean now and Empty drawer reset ask once more inline ("Start a clean cycle? Start / Cancel", "Reset the
+drawer gauge? Reset / Cancel"), then `POST /api/homebody/litter/command` exactly once, never retried; the page then
+reads the document every 2 s for up to 25 s or until the robot's part of it changes. The six robot settings send on
+change through one `autosave-queue.js` queue (chips and switches at once, sliders after 600 ms or on release), each
+as its own command. A refusal (any error but 504) puts the control back to what the hub holds and shows the hub's
+own sentence; a 504 never claims success: the control keeps the new value, marked pending, until the next poll shows
+it or 25 s pass. A change the hub accepted is held over a stale reply document, so the control never flickers back.
+A slider follows the document unless a finger is on it. UI copy never says Litter-Robot, homebody or API. Whisker
+may appear only in the sentences homebody sends (shown as written, for example "Whisker did not accept that
+sign-in") and in the Settings sign-in section, where the owner needs to know it is the Whisker account.
+
+Settings has a "Litter box" section (shown while the module is on): email and password fields (`type=password`,
+`autocomplete` username and current-password), Sign in, and Sign out when signed in, with the line that sign-in
+works from the house Wi-Fi only (always shown, and the server's 403 from the tunnel gets that sentence too). The
+password is read into one local variable, sent once in the `POST litter/sign-in` body (`signInBody` is the only
+place that builds it, and nothing else in the page can be handed it), and both fields are cleared in a `finally`
+whatever the answer. It is never put in storage, the URL, a log or any DOM text, and `signInOutcome` drops a reply
+sentence that contains it. `tests/js/page-imports.test.js` and `tests/js/litter-model.test.js` pin these rules.
+
+Panel: its own rail item (Music, Climate, Garage, Litter, More) and route `#litter` (`panel-litter.js`, rules in
+`panel-litter-model.js`, following the garage screen). The main screen is the box now on the left (state word, last
+clean and cycles, Drawer and Litter bars, Clean now and Empty reset) and cats and recent on the right with a Settings
+button to `#litter-settings`, a second screen with the robot settings in four tiles (night light with brightness
+steps, wait time with volume steps, Panel lock, Sleep). It fits 800x480 without scrolling. The two buttons are
+two-tap like the garage button (the first tap arms for 4 s and reads "Tap to clean" or "Tap to reset", the second
+sends straight away, never a third tap). There is no keyboard, so sign-in is not offered: a signed-out box says
+"Sign in from your phone under Settings". Buttons are at least 52 px, text at least 20 px.
 
 ## The Bluetooth name is published as a static file
 
@@ -827,14 +869,14 @@ The wall panel (800x480, kiosk URL `?panel=1`) gets its own layout from the same
 fetches `panel.js` by dynamic `import()` only when `panel=1` is present (the screensaver's gate), so
 a phone never gets `html[data-panel]`, `panel.css` or any panel node
 (`tests/js/rooms-panel-wiring.test.js`). `panel.js` builds the shell (a 96 px rail of Music, Climate,
-Garage, More; a 48 px status strip) and the screens: `panel-music.js`, `panel-climate.js`,
-`panel-garage.js`, `panel-more.js` (More, Frames, Gallery, Bluetooth, House health). The phone chrome is
+Garage, Litter, More; a 48 px status strip) and the screens: `panel-music.js`, `panel-climate.js`,
+`panel-garage.js`, `panel-litter.js`, `panel-more.js` (More, Frames, Gallery, Bluetooth, House health). The phone chrome is
 hidden under `html[data-panel]`; `panel-dom.js` holds the DOM helpers. Bluetooth and House health move the
 page's own pairing, devices and health sections into the panel, so their controllers are unchanged.
 
 Decisions are pure and tested: `panel-model.js` (routes, rail, strip, now-playing bar, room columns,
 climate cards), `panel-garage-model.js` (fill, button, arm), `panel-gallery-model.js` (More tiles, Gallery
-pager, show buttons). Routes on the panel: `#listen` (Music), `#climate`, `#garage`, `#more`, and More's
+pager, show buttons). Routes on the panel: `#listen` (Music), `#climate`, `#garage`, `#litter` (and `#litter-settings`, the robot settings, which keep Litter lit on the rail and have their own Back to Litter), `#more`, and More's
 sub-screens `#frame`, `#frame/<id>`, `#gallery`, `#gallery/<id>`, `#settings` (Bluetooth), `#health`; a hash
 the panel does not show falls back to `#listen`. While the panel is up, `rooms.js` skips its own
 `applyHash`, tells the page which screen is showing through the `setScreen` hook (so the existing polling
@@ -898,9 +940,9 @@ thermostat left, automatic changes right), Garage (door left, settings and Recen
 (pairing left, paired phones and Not set up yet right), Frame (mirror and controls left, history and
 settings right) and Gallery (the grid fills the width with larger tiles).
 
-Polling: climate (15 s) and garage (5 s) use their "shown" rate while their own tab shows, and also
+Polling: climate (15 s), garage (5 s) and litter (15 s) use their "shown" rate while their own tab shows, and also
 while Listen shows at desktop width, because Home's chips read them (`climatePollShown`,
-`garagePollShown`). Both stay registered with `page-timers.js`, so they sleep while the tab is hidden.
+`garagePollShown`, `litterPollShown`). Both stay registered with `page-timers.js`, so they sleep while the tab is hidden.
 Entering desktop width on Listen refreshes both once.
 
 **Home (Listen at desktop width).** A status strip across the top, then a left zone (about 60%) of
@@ -913,7 +955,10 @@ sure who is home"), the thermostat (`thermostatView`: "68°, cooling to 74°", "
 "Can't reach the thermostat", "Checking the thermostat"), and the garage ("Closed for 12 h 3 min").
 Each is a link to `#climate` or `#garage` and is absent when its tab is hidden. Color: yellow when
 the garage is open, opening or closing, or every person reads Not sure yet; red when the garage
-reports an obstruction or lockout or its link is down; nothing else colors a chip.
+reports an obstruction or lockout or its link is down; nothing else colors a chip. A fourth chip, the
+litter box ("Litter ready, drawer 72%, visit 13:58"), follows the garage chip and links to `#litter`; it is
+yellow for a full drawer (or any state wanting a look: fault, paused) and red when the box is offline, and is
+absent when signed out, without a robot, or with its tab hidden (`litterChip` in `desktop-status-model.js`).
 
 The hero keeps one height in every state, `--art + 2 * --pad`, where `--art` is
 `clamp(200px, min(35vh, 22vw), 480px)` (about 420 px at 1200 px tall). The existing `#np` nodes
