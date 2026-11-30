@@ -702,11 +702,11 @@
         <section id="litter-signin" class="section panel" aria-labelledby="lts-h" hidden>
           <h2 id="lts-h" class="section-h">Litter box</h2>
           <p id="lts-state" class="settings-note"></p>
-          <form id="lts-form" class="lts-form" autocomplete="on">
+          <form id="lts-form" class="lts-form" method="post" action="#settings" autocomplete="on">
             <label class="field-label" for="lts-email">Whisker email</label>
-            <input id="lts-email" class="text" type="email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" />
+            <input id="lts-email" class="text" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" />
             <label class="field-label" for="lts-password">Whisker password</label>
-            <input id="lts-password" class="text" type="password" name="password" autocomplete="current-password" maxlength="200" />
+            <input id="lts-password" class="text" type="password" autocomplete="current-password" maxlength="200" />
             <div class="ga-buttons">
               <button id="lts-go" type="submit" class="btn ga-btn">Sign in</button>
             </div>
