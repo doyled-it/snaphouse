@@ -218,3 +218,75 @@ test("a command never carries the password after a sign-in", async () => {
   assert.ok(later.length > 0);
   assert.ok(!JSON.stringify(later).includes(SECRET));
 });
+
+// ---- Round 2 ------------------------------------------------------------------
+
+const only504 = (key) => async (_p, body) => (body.action === key ? { status: 504, body: {} } : staleOk);
+
+test("A: a 504'd value tapped again is sent again and shows the pending sentence again", async () => {
+  const h = build({ responder: only504("volume") });
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  assert.match(h.card.settingsNotice(), /waiting/i);
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  assert.deepEqual(commands(h.calls), [["volume", 55], ["volume", 55]]);
+  assert.match(h.card.settingsNotice(), /waiting/i);
+});
+
+test("A: re-tapping a 504'd value right after the hold expires sends it", async () => {
+  const h = build({ responder: only504("volume") });
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  h.state.now += 26000;
+  h.card.onDoc(h.state.doc); // the poll that follows the expiry, before anything redraws
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  assert.deepEqual(commands(h.calls), [["volume", 55], ["volume", 55]]);
+});
+
+test("A: a hold never outlives its write: tapping an accepted value again still ends with the document", async () => {
+  const h = build();
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  h.card.edit({ volume: 55 }, { delayMs: 0 }); // nothing to send: the hub already has it
+  await settle();
+  assert.equal(commands(h.calls).length, 1);
+  h.state.now += 26000; // the document never showed 55
+  assert.equal(h.card.view().volume, 40);
+});
+
+test("B: a refusal leaves a newer unsent edit of the same key on screen", async () => {
+  let release;
+  const held = new Promise((r) => (release = r));
+  const second = new Promise(() => {}); // the newer write stays in flight
+  let first = true;
+  const h = build({
+    responder: async (_p, body) => {
+      if (body.action !== "volume") return staleOk;
+      if (first) {
+        first = false;
+        return held;
+      }
+      return second;
+    },
+  });
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  h.card.edit({ volume: 60 }, { delayMs: 0 });
+  release({ status: 409, body: { error: "Offline." } });
+  await settle();
+  assert.deepEqual(commands(h.calls), [["volume", 55], ["volume", 60]]);
+  assert.equal(h.card.view().volume, 60, "no flicker back to 40 while 60 is in flight");
+});
+
+test("C: editing another setting keeps the pending sentence for the first one", async () => {
+  const h = build({ responder: only504("volume") });
+  h.card.edit({ volume: 55 }, { delayMs: 0 });
+  await settle();
+  h.state.now += 10000;
+  h.card.edit({ panel_lock: true }, { delayMs: 0 });
+  await settle();
+  assert.match(h.card.settingsNotice(), /waiting/i);
+  assert.equal(h.card.view().volume, 55);
+});

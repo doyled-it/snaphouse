@@ -336,8 +336,10 @@ export function createLitterCard(deps) {
     written = settingsFromDoc(next);
     // A change the hub accepted but has not shown back yet still counts as written, so
     // the next edit does not send it again.
+    // A 504'd change is not claimed as written, and an expired hold counts for nothing.
+    const now = deps.now();
     for (const [key, entry] of local) {
-      if (entry.until !== Infinity) written[key] = entry.value;
+      if (entry.until !== Infinity && entry.until > now && !entry.pend) written[key] = entry.value;
     }
     queue.seed(written);
     render();
@@ -430,12 +432,21 @@ export function createLitterCard(deps) {
     for (const key of batch.keys()) {
       if (intent.get(key) === batch.get(key)) intent.delete(key);
     }
+    // A tap with nothing to send (the hub already has the value) still gets an end: its
+    // hold is finite, so it never outlives this write.
+    const sending = new Set(commands.map((c) => c.action));
+    for (const [key, value] of batch) {
+      const entry = local.get(key);
+      if (!sending.has(key) && entry && entry.until === Infinity && entry.value === value) {
+        local.set(key, { value, until: deps.now() + afterCommand.forMs, pend: false });
+      }
+    }
     for (const [index, body] of commands.entries()) {
       const key = body.action;
       const outcome = await sendCommand(key, body.value);
       if (outcome.kind === "applied" || outcome.kind === "pending") {
         const pend = outcome.kind === "pending";
-        written = { ...written, [key]: body.value };
+        if (!pend) written = { ...written, [key]: body.value };
         local.set(key, { value: body.value, until: deps.now() + afterCommand.forMs, pend });
         if (pend) {
           pendingShown = true;
@@ -445,7 +456,10 @@ export function createLitterCard(deps) {
       }
       // A refusal puts this control, and the ones this write never got to send, back to
       // what the hub holds and says why. Other held changes stay as they are.
-      for (const dropped of commands.slice(index)) local.delete(dropped.action);
+      for (const dropped of commands.slice(index)) {
+        // A newer edit of the same key, still to be sent, keeps its overlay.
+        if (!intent.has(dropped.action)) local.delete(dropped.action);
+      }
       pendingShown = false;
       refused = true;
       show(q.controlsError, outcome.text);
@@ -456,12 +470,17 @@ export function createLitterCard(deps) {
   }
 
   function edit(patch, options) {
+    const sameKey = Object.keys(patch).some((key) => local.get(key)?.pend);
     for (const [key, value] of Object.entries(patch)) {
       local.set(key, { value, until: Infinity });
       intent.set(key, value);
     }
-    pendingShown = false;
-    show(q.controlsError, "");
+    // The sentence about a 504'd change stays while that change is held, unless this edit
+    // is for the same key (it is sent again and the sentence comes back with the answer).
+    if (!pendingShown || sameKey) {
+      pendingShown = false;
+      show(q.controlsError, "");
+    }
     show(q.error, "");
     show(q.sent, "");
     render();
