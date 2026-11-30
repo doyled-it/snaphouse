@@ -362,10 +362,12 @@ background and the index is republished as they land. Shape:
   "generated_at": "2026-11-09T07:00:00-08:00",
   "ente_sync": {"state": "ok", "last_success": "2026-11-09T06:30:00-08:00", "error": null},
   "folders": [
-    {"name": "Collection", "count": 172, "enabled": true, "builtin": true},
-    {"name": "Photos", "count": 12, "enabled": false, "builtin": false},
+    {"name": "Collection", "count": 172, "enabled": true, "builtin": true,
+     "frames": {"office": true}},
+    {"name": "Photos", "count": 12, "enabled": false, "builtin": false,
+     "frames": {"office": true}},
     {"name": "ente-a1B2c3", "count": 40, "enabled": true, "builtin": false,
-     "source": "ente", "title": "Album One"}
+     "frames": {"office": false}, "source": "ente", "title": "Album One"}
   ],
   "pieces": [
     {
@@ -393,6 +395,11 @@ background and the index is republished as they land. Shape:
   ]
 }
 ```
+
+`folders[].enabled` is the shared switch. `folders[].frames` (additive) maps a frame id to that frame's
+own switch for the folder, for every frame that has its own entry in the "Art control file" `frames`
+map, and is `{}` when none does; a frame absent from the map follows `enabled`. The page reads it to
+show which frames have a folder on.
 
 `folders[].builtin` is true only for the reserved top-level `Collection`; a folder named
 `Collection` cannot be created in any case. A piece `id` is its path relative to the library
@@ -446,6 +453,7 @@ too, to show the current settings). The same service writes
 {
   "settings": {"rotate_minutes": 60, "folders_enabled": ["Collection"], "min_aspect": 1.1,
                "ente_seen": []},
+  "frames": {"office": {"rotate_minutes": 30, "folders_enabled": ["Collection", "Photos"]}},
   "command": {"seq": 7, "action": "next", "piece": null, "frame": null,
               "issued_at": "2026-11-09T06:59:10-08:00"}
 }
@@ -461,6 +469,25 @@ lists the `ente-` folder ids the hub has already seen: an `ente-` folder in the 
 that is not in `ente_seen` is appended to both `ente_seen` and `folders_enabled` once (a new
 album starts on), and an id in `ente_seen` that the owner switched off stays off across rescans
 and renames in Ente. The frame should treat `ente-` folders as exempt from `min_aspect`.
+`frames` (additive) holds per-frame values: `{"<frame id>": {"rotate_minutes", "folders_enabled"}}`,
+where `rotate_minutes` and `folders_enabled` mean the same as in `settings` (`min_aspect` and
+`ente_seen` stay shared only). A frame reads its own entry when it has one and `settings` otherwise,
+for both keys together. The hub publishes an entry only for a frame that has had a per-frame write:
+the entry is created on that frame's first write by copying the current shared `rotate_minutes` and
+`folders_enabled`, so nothing changes for any frame until then, and the key is `{}` on a hub with
+none. After seeding, shared writes no longer reach that frame. A new `ente-` folder is appended once
+to the shared list and to every existing frame entry (an id already in `ente_seen` is never added
+again, so a frame that switched an album off keeps it off across rescans and renames in Ente).
+Renaming a folder carries its enabled state in every entry, and deleting a folder removes it from
+every entry. Compatibility: `settings.rotate_minutes` and `settings.folders_enabled` are still
+written and published exactly as before, with no key removed or renamed, so a frame that does not
+know `frames` keeps following the shared values. The writes: `POST /api/art/settings` takes an
+optional `frame` (a known frame id; unknown is a 404, malformed a 400). Without it the body is
+`{"rotate_minutes"}` as before. With it the body takes `rotate_minutes` and/or `folders_enabled`
+(a list of existing folder names; the same interval and folder rules as the shared writes, at least
+one key required) and the reply is `{"frame", "rotate_minutes", "folders_enabled"}` with that
+frame's stored entry; `min_aspect` with a `frame` is a 400. `POST /api/art/folder/enable` takes the
+same optional `frame` to switch one folder for that frame only.
 `command` is `null` until the first
 command; `action` is `next`, `previous`, or
 `show` (`piece` is the id for `show`, otherwise `null`). `frame` scopes the command: a frame id

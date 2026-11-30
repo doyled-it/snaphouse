@@ -106,6 +106,19 @@ ran its audio with `frame_hardware: false` until its Inky was attached). When th
 display is attached, flip that host's `frame_hardware` to `true` in a one-line PR;
 its next self-update then clones and installs the frame app.
 
+## Per-frame art settings
+
+`art-control.json` keeps `settings` (shared `rotate_minutes`, `folders_enabled`, `min_aspect`,
+`ente_seen`) and gains `frames: {"<frame id>": {rotate_minutes, folders_enabled}}`
+(`lib/snaphouse/artlib.py`, contract in `docs/cross-repo-features.md`, "Art control file"). A frame
+has an entry only after its first per-frame write (`POST /api/art/settings` with `frame`, or
+`/api/art/folder/enable` with `frame`), which copies the shared values first; before that it follows
+shared, and the hub publishes no entry for it. The shared keys are always written as before so older
+frames keep working. A new Ente album is appended to shared and to every existing entry once
+(`_reconcile_ente`, guarded by `ente_seen`), rename and folder delete update every entry, and
+`min_aspect` is refused with a `frame`. The art index lists `folders[].frames` (frame id to that
+frame's switch, only for frames with an entry). Tests: `test_artlib.py`, `test_artadmin.py`.
+
 ## The AirPlay 2 receiver is a pinned container
 
 The hub's AirPlay input is the official `mikebrady/shairport-sync` image (5.x,
