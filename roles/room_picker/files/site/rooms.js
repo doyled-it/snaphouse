@@ -2336,6 +2336,7 @@ if (new URLSearchParams(location.search).get("panel") === "1") {
         litterEdit: (patch, options) => litterCard.edit(patch, options),
         litterBusy: () => litterCard.busy(),
         litterNotice: () => litterCard.notice(),
+        litterSettingsNotice: () => litterCard.settingsNotice(),
         garageNotice: () => (garageEls.error.hidden ? "" : garageEls.error.textContent) || garageEls.sent.textContent,
         progress: () => (state.nowTrack ? progressAt(state.nowTrack, Date.now()) : null),
       });

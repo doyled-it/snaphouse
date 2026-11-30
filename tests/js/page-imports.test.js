@@ -85,3 +85,20 @@ test("the Whisker password never reaches storage, the URL or a log", () => {
   // The password goes into exactly one request body.
   assert.equal((source.match(/signInBody\(/g) || []).length, 1);
 });
+
+test("the sign-in form can never put the password in a URL: method post, no field names", () => {
+  const html = readFileSync(path.join(SITE, "index.html"), "utf8");
+  const form = html.match(/<form[^>]*id="lts-form"[^>]*>/)[0];
+  assert.match(form, /method="post"/);
+  const block = html.slice(html.indexOf('id="lts-form"'), html.indexOf("</form>", html.indexOf('id="lts-form"')));
+  assert.doesNotMatch(block, /\bname=/);
+  assert.match(block, /autocomplete="username"/);
+  assert.match(block, /autocomplete="current-password"/);
+});
+
+test("rooms.js hands the panel the settings sentence as well as the command line", () => {
+  const source = readFileSync(path.join(SITE, "rooms.js"), "utf8");
+  assert.match(source, /litterSettingsNotice: \(\) => litterCard\.settingsNotice\(\)/);
+  const panel = readFileSync(path.join(SITE, "panel-litter.js"), "utf8");
+  assert.match(panel, /host\.litterSettingsNotice\(\)/);
+});

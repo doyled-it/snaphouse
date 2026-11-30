@@ -5,6 +5,26 @@
 import { button, el, icon, setText } from "./panel-dom.js";
 import { ARM_MS, litterArm, mainView, settingsView, stepPercent } from "./panel-litter-model.js";
 
+// A row of chips built once. `set` only changes data-on and disabled on the buttons it
+// has, so the panel's 500 ms redraw never replaces a button between a finger going down
+// and coming up (which would drop the tap). The list is rebuilt only if its length changes.
+export function chipRow(onPick) {
+  const row = el("div", "p-litter-seg");
+  return {
+    row,
+    set(chips, disabled) {
+      if (row.children.length !== chips.length) {
+        row.replaceChildren(...chips.map((c) => button("p-litter-chip", c.label, () => onPick(c.value))));
+      }
+      chips.forEach((c, i) => {
+        const b = row.children[i];
+        b.dataset.on = c.on ? "true" : "false";
+        b.disabled = disabled;
+      });
+    },
+  };
+}
+
 const MINUS = "M5 12h14";
 const PLUS = "M12 5v14M5 12h14";
 
@@ -142,20 +162,6 @@ export function createLitterScreens(panel) {
     return t;
   }
 
-  function chipRow(onPick) {
-    const row = el("div", "p-litter-seg");
-    return { row, set(chips, disabled) {
-      row.replaceChildren(
-        ...chips.map((c) => {
-          const b = button("p-litter-chip", c.label, () => onPick(c.value));
-          b.dataset.on = c.on ? "true" : "false";
-          b.disabled = disabled;
-          return b;
-        }),
-      );
-    } };
-  }
-
   function stepRow(label, key) {
     const row = el("div", "p-litter-step");
     const lbl = el("span", "p-litter-slbl", label);
@@ -233,7 +239,8 @@ export function createLitterScreens(panel) {
       ctl.sw.setAttribute("aria-checked", t.on ? "true" : "false");
       ctl.sw.disabled = t.disabled;
     }
-    const text = host.litterNotice();
+    // Why a change was refused, or that it is still waiting, then the last command line.
+    const text = host.litterSettingsNotice() || host.litterNotice();
     setText(setNote, text);
     setNote.hidden = !text;
   }
