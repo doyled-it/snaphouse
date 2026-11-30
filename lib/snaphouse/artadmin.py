@@ -229,6 +229,9 @@ class ArtAdmin:
             "/api/frame/settings": self._frame_settings,
             "/api/frame/pin": self._frame_pin,
             "/api/frame/unpin": self._frame_unpin,
+            "/api/frame/boards/save": self._frame_board_save,
+            "/api/frame/boards/delete": self._frame_board_delete,
+            "/api/frame/schedule": self._frame_schedule,
             "/api/panel/settings": self._panel_settings,
         }
 
@@ -498,7 +501,17 @@ class ArtAdmin:
         frame = data.get("frame")
         if frame is not None:
             self.frame.require_frame(frame)
-        return {"command": self.library.command(action, piece, frame)}
+        board = data.get("board")
+        if action == "show_board":
+            # Show now: a known board and a known frame, both required, and no piece.
+            if frame is None:
+                raise ArtError(400, "Pick a frame to show the board on.")
+            if not isinstance(board, str) or not board:
+                raise ArtError(400, "Pick a board to show.")
+            if piece is not None:
+                raise ArtError(400, "That is not a valid rotation command.")
+            self.frame.require_board(board)
+        return {"command": self.library.command(action, piece, frame, board)}
 
     def _crop(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
         """Save or remove a piece's frame crop (a note on the hub, so an Ente
@@ -544,13 +557,28 @@ class ArtAdmin:
         frame = _require_str(data, "frame")
         what = _require_str(data, "what")
         duration = _require_str(data, "duration")
-        return {"pin": self.frame.pin(frame, what, duration)}
+        return {"pin": self.frame.pin(frame, what, duration, board=data.get("board"))}
 
     def _frame_unpin(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
         data = _json_body(body)
         frame = _require_str(data, "frame")
         self.frame.unpin(frame)
         return {"pin": None}
+
+    def _frame_board_save(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
+        data = _json_body(body)
+        return {"board": self.frame.save_board(data.get("board"))}
+
+    def _frame_board_delete(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
+        data = _json_body(body)
+        return {"id": self.frame.delete_board(data.get("id"))}
+
+    def _frame_schedule(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
+        data = _json_body(body)
+        frame = _require_str(data, "frame")
+        if "schedule" not in data:
+            raise ArtError(400, "The schedule must be a list.")
+        return self.frame.set_schedule(frame, data["schedule"], data.get("gap_minutes"))
 
 
 # --------------------------------------------------------------------------- #

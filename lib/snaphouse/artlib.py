@@ -31,7 +31,7 @@ import shutil
 import tempfile
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Callable, Optional
@@ -39,6 +39,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from snaphouse import framecrop
+from snaphouse.boardspec import SHOW_NOW_HOLD_MINUTES
 from snaphouse.enteexport import ENTE_ID_RE, ENTE_PREFIX, EnteAlbum, EntePicture, scan_export
 from snaphouse.enterender import ensure_rendition, prune_renditions, rendition_path
 from snaphouse.enterun import read_status
@@ -1136,9 +1137,18 @@ class Library:
         return minutes
 
     def command(
-        self, action: str, piece: Optional[str] = None, frame: Optional[str] = None
+        self,
+        action: str,
+        piece: Optional[str] = None,
+        frame: Optional[str] = None,
+        board: Optional[str] = None,
     ) -> dict:
-        """Issue a rotation command (``next``, ``previous``, or ``show``).
+        """Issue a rotation command (``next``, ``previous``, ``show`` or ``show_board``).
+
+        ``show_board`` shows the board ``board`` on ``frame`` (the caller checks that
+        both exist) and holds it until ``hold_until``, the issue time plus
+        ``SHOW_NOW_HOLD_MINUTES``; every other action records ``board`` and
+        ``hold_until`` as ``null``.
 
         ``show`` requires a piece id that is a landscape image still in the
         library; a portrait piece is a 409 and nothing is recorded. The sequence
@@ -1150,9 +1160,20 @@ class Library:
         value is a frame id (its format already checked by the caller) or ``None``;
         it is recorded as-is so each frame can decide whether the command is for it.
         """
-        if action not in ("next", "previous", "show"):
+        if action not in ("next", "previous", "show", "show_board"):
             raise ArtError(400, "That is not a valid rotation command.")
         control = self._load_state()
+        issued = datetime.fromtimestamp(self._clock()).astimezone()
+        hold_until = None
+        if action == "show_board":
+            if not isinstance(board, str) or not board or not isinstance(frame, str):
+                raise ArtError(400, "Show now needs a board and a frame.")
+            piece = None
+            hold_until = (
+                issued + timedelta(minutes=SHOW_NOW_HOLD_MINUTES)
+            ).isoformat()
+        elif board is not None:
+            raise ArtError(400, "Only showing a board takes a board.")
         if action == "show":
             if not piece:
                 raise ArtError(400, "No piece was given to show.")
@@ -1175,7 +1196,9 @@ class Library:
             "action": action,
             "piece": piece,
             "frame": frame if isinstance(frame, str) else None,
-            "issued_at": self._now_iso(),
+            "board": board,
+            "hold_until": hold_until,
+            "issued_at": issued.isoformat(),
         }
         control["command"] = command
         self._save_state(control)
@@ -1507,6 +1530,11 @@ class Library:
             # uniformly; a non-string value is coerced to ``null`` as well.
             frame = command.get("frame")
             command["frame"] = frame if isinstance(frame, str) else None
+            # ``board`` and ``hold_until`` are additive the same way (show_board).
+            board = command.get("board")
+            command["board"] = board if isinstance(board, str) else None
+            hold = command.get("hold_until")
+            command["hold_until"] = hold if isinstance(hold, str) else None
             state["command"] = command
         return state
 
