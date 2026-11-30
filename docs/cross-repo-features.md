@@ -715,6 +715,111 @@ with a byte copy at `tests/js/fixtures/homebody-garage.json` in this repo. The t
 homebody's test builds the document from the real code and compares it with its sample, and this
 repo's `garage-model.test.js` and `site-assets.test.js` read the copy.
 
+*Litter box (the `litter` key).* `homebody.json` carries one more key, `litter`, which is `null` when the
+module is off (the page then hides the litter card). The module is off until the hub's local config enables
+it. `status.version` stays 1. Every key is always present, null when unknown; timestamps are UTC whole
+seconds (`...Z`). The robot's serial and name are never published. The shape is the sample fixture below (the JSON here is abridged from it):
+
+```json
+"litter": {
+  "signed_in": true,
+  "link": {"ok": true, "last_seen": "2026-11-25T21:13:00Z", "error": null},
+  "robot": {
+    "model": "Litter-Robot 5", "online": true, "state": "ready", "state_text": "Ready",
+    "drawer_percent": 72, "drawer_full": false, "litter_percent": 91, "cat_detected": false,
+    "last_clean": "2026-11-25T20:24:00Z", "cycles_today": 2, "wait_minutes": 7,
+    "night_light": {"mode": "auto", "brightness": 60},
+    "panel_lock": false,
+    "sleep": {"on": true, "start": "23:00", "end": "07:00", "varies": false, "toggle_ok": true},
+    "volume": 40
+  },
+  "cats": [
+    {"id": "pet-1", "name": "Tabby", "weight_lb": 11.4,
+     "weights": [{"at": "2026-11-25T20:24:00Z", "lb": 11.4}], "last_visit": "2026-11-25T20:22:20Z"}
+  ],
+  "recent": [
+    {"at": "2026-11-25T20:24:00Z", "event": "clean", "label": "Clean", "cat": null}
+  ]
+}
+```
+
+- `signed_in` is false when no Whisker session is held (never signed in, signed out, or Whisker refused the
+  stored credentials). The page then offers sign-in and shows no robot controls.
+- `link.ok` is false while Whisker cannot be reached; the robot values stay as last read, with `link.last_seen`
+  (UTC, null before the first read) and `link.error` (a plain sentence or null). `robot` is null when the
+  account has no Litter-Robot 5, and the link error says so.
+- `robot.state` is one of `ready`, `cleaning`, `cat_detected`, `drawer_full`, `paused`, `fault`, `offline`,
+  `unknown`; `state_text` is the sentence to show. `drawer_percent` and `litter_percent` are 0 to 100.
+  `cycles_today` counts completed cycles since midnight in the robot's timezone. `last_clean` is UTC or null.
+- `wait_minutes` and `volume` (0 to 100) are null as a whole, and `night_light.mode` (`on`, `off` or `auto`)
+  and `night_light.brightness` (0 to 100) are null individually, when the robot's settings block is missing from
+  what Whisker sent (an offline robot). `night_light` itself is always an object.
+- `sleep` is `{on, start, end, varies, toggle_ok}`. `start` and `end` are the shared window of the enabled days
+  as local 24-hour `HH:MM`. They are null when sleep is off for every day, when the enabled days do not share one
+  window (`varies` is then true), and when there is no schedule at all (`on` is then null too). `toggle_ok` is
+  true only when all seven days share one enabled flag. When it is false the page shows the schedule read-only,
+  because `sleep_mode` is refused with 409.
+- `cats[].weight_lb` is the latest reading in pounds (null with none); `weights` are the readings, oldest first
+  (up to 50), as `{at, lb}`; `last_visit` is UTC or null. A profile weight is never shown as a reading.
+- `recent` holds the last 10 events, newest first: `event` is `clean`, `visit`, `interrupted` or `other`,
+  `label` is the word to show, and `cat` is the Whisker pet id of the visit (usually a `cats[].id`, but the pet list may lack it) and null otherwise.
+
+*Litter endpoints.* All POST, JSON bodies, 64 KB body cap (nginx and homebody), `X-Snaphouse: 1` required, served
+by the same loopback API as the garage. Each call has a 25 s cap in homebody; nginx's default
+`proxy_read_timeout` (60 s) is longer, so no nginx change is needed.
+
+- `POST /api/homebody/litter/sign-in` takes `{"email", "password"}`. Home origin only. Answers `{"robot": bool}`
+  (whether a Litter-Robot 5 was found). The password exists only in this request and is never stored or logged;
+  only Whisker's token set is kept on the hub. The page sends it once and clears the field.
+- `POST /api/homebody/litter/sign-out` takes no value. Home origin only. Answers the full status document.
+- `POST /api/homebody/litter/command` takes `{"action", "value"}` and answers the full status document once
+  Whisker accepts it (the next poll is made due at once). Nothing is retried, by the hub or the page.
+
+| `action` | `value` |
+|---|---|
+| `clean` | none |
+| `reset_drawer` | none |
+| `night_light_mode` | `"on"`, `"off"` or `"auto"` |
+| `night_light_brightness` | integer 0 to 100 |
+| `panel_lock` | bool |
+| `sleep_mode` | bool (switches the schedule on or off, keeps the schedule) |
+| `wait_time` | integer, one of 3, 7, 15, 25, 30 (minutes) |
+| `volume` | integer 0 to 100 |
+
+Values are validated exactly: a bool is never accepted where an integer is wanted, and a value sent with
+`clean` or `reset_drawer` is refused. Errors carry a plain `{"error": "<sentence>"}` the page shows as written:
+
+| Status | Meaning |
+|---|---|
+| 200 | done (a command answers the status document) |
+| 400 | invalid action or value; a sign-in with a missing or over-long email or password ("Enter the Whisker email and password.") |
+| 401 | sign-in refused ("Whisker did not accept that sign-in"), or the stored sign-in lapsed (the page offers sign-in again) |
+| 403 | missing guard header; sign-in or sign-out from the tunnel; a tunnel command without the Access email header |
+| 404, 405 | unknown litter path; a method other than POST |
+| 409 | signed out; the box is offline (also while `link.ok` is false or `robot` is null); `sleep_mode` while sleep differs by day ("Sleep mode differs by day ...") or when the robot has no schedule to switch |
+| 413 | body over 64 KB ("The request is too large.") |
+| 429 | over 5 sign-in attempts in 10 minutes, or over 10 commands a minute (all origins) |
+| 500 | the hub could not keep the sign-in (the token file could not be saved) ("The hub could not keep the sign-in.") |
+| 502 | Whisker refused the command, or could not be reached ("Whisker could not be reached.") |
+| 504 | Whisker did not confirm in time; the control stays pending until the next poll settles it |
+
+*Litter origin rules.* The origin is the same `X-Snaphouse-Origin` value described above; the existing
+`/api/homebody/` nginx block already routes the litter paths, so there is no routing change. Sign-in and
+sign-out are `home` only, so the Whisker password is never typed through the tunnel. Commands are allowed from
+the tunnel, but a request marked `tunnel` must carry `Cf-Access-Authenticated-User-Email` (only a four
+character HMAC tag of it is kept, in homebody's audit log). Sign-in, sign-out and commands are audited with
+origin, actor tag and result, never an email, address or password.
+
+*Litter page polling.* Suggested pace, following the garage pattern: read `homebody.json` every 15 s while the
+litter card shows and once a minute elsewhere, and after a command every 2 s for up to 25 s (the command cap)
+or until the document changes. homebody itself polls Whisker every 30 s (the robot and activity) and every
+15 minutes (pets), but a command makes the next poll due at once.
+
+*Litter sample fixture.* The sample document lives in homebody's `tests/fixtures/litter_status_sample.json`,
+with a byte copy at `tests/js/fixtures/homebody-litter.json` in this repo. The two must change together:
+homebody's test builds the document from the real code and compares it with its sample, and this repo's
+`litter-fixture.test.js` pins the key sets of the copy.
+
 With no enabled people in `local.toml`, occupancy stays unknown and nothing is ever commanded. The
 hub's `homebody-update` path restarts `homebody-matter homebody`, the same unit names the role
 installs. The on-device check `homebody_status.sh` needs the unit active and `/homebody.json` served

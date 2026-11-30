@@ -71,3 +71,15 @@ test("the now-playing contract documents controllable and the resume block", () 
   assert.match(doc, /`resume`/);
   assert.match(doc, /nightstand frame ignores/);
 });
+
+test("the contract documents the litter key, endpoints and fixture copies", () => {
+  assert.match(doc, /`litter`/);
+  for (const path of ["sign-in", "sign-out", "command"]) {
+    assert.match(doc, new RegExp(`POST /api/homebody/litter/${path}`));
+  }
+  for (const action of ["clean", "reset_drawer", "night_light_mode", "night_light_brightness", "panel_lock", "sleep_mode", "wait_time", "volume"]) {
+    assert.ok(doc.includes(`| \`${action}\` |`), `${action} is missing from the action table`);
+  }
+  assert.match(doc, /litter_status_sample\.json/);
+  assert.match(doc, /homebody-litter\.json/);
+});
