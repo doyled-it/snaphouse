@@ -1063,15 +1063,26 @@ class Library:
         elif folder != BUILTIN_FOLDER and not (self.root / folder).is_dir():
             raise ArtError(404, "That folder does not exist.")
 
-    @staticmethod
-    def _frame_entry(control: dict, frame: str) -> dict:
-        """The frame's own settings, created from the shared values on first use."""
+    def _folder_exists(self, folder: str) -> bool:
+        try:
+            self._require_folder_exists(folder)
+        except ArtError:
+            return False
+        return True
+
+    def _frame_entry(self, control: dict, frame: str) -> dict:
+        """The frame's own settings, created from the shared values on first use.
+
+        Folders that no longer exist (removed over SMB, so the shared list still
+        names them) are left out of the seed."""
         entry = control["frames"].get(frame)
         if entry is None:
             settings = control["settings"]
             entry = {
                 "rotate_minutes": settings["rotate_minutes"],
-                "folders_enabled": list(settings["folders_enabled"]),
+                "folders_enabled": [
+                    f for f in settings["folders_enabled"] if self._folder_exists(f)
+                ],
             }
             control["frames"][frame] = entry
         return entry
@@ -1115,16 +1126,12 @@ class Library:
 
     # -- settings and commands -------------------------------------------- #
 
-    def set_interval(self, minutes: int, frame: Optional[str] = None) -> int:
-        """Set the rotation interval; only the allowed set is accepted. With
-        ``frame`` it sets that frame's own interval instead of the shared one."""
+    def set_interval(self, minutes: int) -> int:
+        """Set the shared rotation interval; only the allowed set is accepted."""
         if minutes not in ALLOWED_INTERVALS:
             raise ArtError(400, "That is not one of the allowed rotation intervals.")
         control = self._load_state()
-        if frame is not None:
-            self._frame_entry(control, frame)["rotate_minutes"] = minutes
-        else:
-            control["settings"]["rotate_minutes"] = minutes
+        control["settings"]["rotate_minutes"] = minutes
         self._save_state(control)
         return minutes
 

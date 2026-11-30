@@ -472,7 +472,7 @@ and renames in Ente. The frame should treat `ente-` folders as exempt from `min_
 `frames` (additive) holds per-frame values: `{"<frame id>": {"rotate_minutes", "folders_enabled"}}`,
 where `rotate_minutes` and `folders_enabled` mean the same as in `settings` (`min_aspect` and
 `ente_seen` stay shared only). A frame reads its own entry when it has one and `settings` otherwise,
-for both keys together. The hub publishes an entry only for a frame that has had a per-frame write:
+for both keys together. A stored entry for a frame that has left the inventory is kept but not published, in `frames` or in `folders[].frames`. The hub publishes an entry only for a frame that has had a per-frame write:
 the entry is created on that frame's first write by copying the current shared `rotate_minutes` and
 `folders_enabled`, so nothing changes for any frame until then, and the key is `{}` on a hub with
 none. After seeding, shared writes no longer reach that frame. A new `ente-` folder is appended once
@@ -485,7 +485,9 @@ know `frames` keeps following the shared values. The writes: `POST /api/art/sett
 optional `frame` (a known frame id; unknown is a 404, malformed a 400). Without it the body is
 `{"rotate_minutes"}` as before. With it the body takes `rotate_minutes` and/or `folders_enabled`
 (a list of existing folder names; the same interval and folder rules as the shared writes, at least
-one key required) and the reply is `{"frame", "rotate_minutes", "folders_enabled"}` with that
+one key required; a name that is not an existing folder is a 404 and nothing is stored, duplicates
+are collapsed keeping the first, and an empty list is accepted and leaves the frame nothing to
+rotate; the seeded entry leaves out shared names whose folder no longer exists) and the reply is `{"frame", "rotate_minutes", "folders_enabled"}` with that
 frame's stored entry; `min_aspect` with a `frame` is a 400. `POST /api/art/folder/enable` takes the
 same optional `frame` to switch one folder for that frame only.
 `command` is `null` until the first

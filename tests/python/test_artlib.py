@@ -1890,3 +1890,14 @@ def test_frame_write_is_atomic_state_file(tmp_path):
     stored = json.loads(library.state.read_text(encoding="utf-8"))
     assert stored["frames"]["office"]["rotate_minutes"] == 30
     assert not list(library.state.parent.glob("*.tmp*"))
+
+
+def test_seeding_drops_folders_that_no_longer_exist(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Old").mkdir()
+    library.set_folder_enabled("Old", True)
+    (library.root / "Old").rmdir()  # removed over SMB; shared still lists it
+    entry = library.set_frame_settings("office", rotate_minutes=30)
+    assert entry["folders_enabled"] == ["Collection"]
+    # A client can post the stored list straight back.
+    library.set_frame_settings("office", folders_enabled=entry["folders_enabled"])

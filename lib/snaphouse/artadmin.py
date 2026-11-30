@@ -244,8 +244,14 @@ class ArtAdmin:
         files are written atomically, so a reader never sees a half-written one.
         """
         index = self.library.scan(ensure_thumbnails=False)
-        _atomic_write_json(self.index_path, index)
         control = self.library.control()
+        # A stored per-frame entry for a frame that has left the inventory is kept
+        # but not published, so readers never see a frame that no longer exists.
+        known = set(self.frame.frames)
+        control["frames"] = {k: v for k, v in control["frames"].items() if k in known}
+        for folder in index["folders"]:
+            folder["frames"] = {k: v for k, v in folder["frames"].items() if k in known}
+        _atomic_write_json(self.index_path, index)
         _atomic_write_json(self.control_path, control)
         _atomic_write_json(self.frame_control_path, self.frame.document())
         if self.panels is not None and self.panel_settings_path is not None:
