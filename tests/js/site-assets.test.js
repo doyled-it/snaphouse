@@ -142,7 +142,7 @@ test("the Garage screen and tab exist, the tab hidden until the hub has a garage
   assert.match(html, /<section[^>]*id="screen-garage"[^>]*hidden/);
   assert.match(html, /<button[^>]*class="tab"[^>]*data-screen="garage"[^>]*hidden/);
   const tabs = [...html.matchAll(/class="tab"[^>]*data-screen="([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(tabs, ["listen", "frame", "gallery", "climate", "garage", "settings"]);
+  assert.deepEqual(tabs, ["listen", "frame", "gallery", "climate", "garage", "litter", "settings"]);
 });
 
 test("remote control is the shared switch, not a checkbox", () => {
@@ -185,4 +185,42 @@ test("the Garage settings notes say what zero does for each setting", () => {
 
 test("the Recent list has no dead .ga-when rule", () => {
   assert.doesNotMatch(css, /\.ga-when/);
+});
+
+test("the Litter screen and tab exist, the tab hidden until the hub has a litter block", () => {
+  assert.match(html, /<section[^>]*id="screen-litter"[^>]*hidden/);
+  assert.match(html, /<button[^>]*class="tab"[^>]*data-screen="litter"[^>]*hidden/);
+  const tabs = [...html.matchAll(/class="tab"[^>]*data-screen="([a-z]+)"/g)].map((m) => m[1]);
+  assert.ok(tabs.indexOf("garage") + 1 === tabs.indexOf("litter") && tabs.indexOf("litter") + 1 === tabs.indexOf("settings"));
+});
+
+test("the Litter card has the state word, the two buttons, their confirm, the settings, cats and Recent", () => {
+  for (const id of ["lt-word", "lt-drawer-pct", "lt-litter-pct", "lt-facts", "lt-clean", "lt-reset", "lt-confirm", "lt-confirm-go", "lt-night", "lt-bright", "lt-lock", "lt-sleep", "lt-wait", "lt-volume", "lt-cats", "lt-recent"]) {
+    assert.match(html, new RegExp(`id="${id}"`), `${id} is missing`);
+  }
+  for (const id of ["lt-lock", "lt-sleep"]) {
+    const tag = html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`));
+    assert.match(tag[0], /class="toggle"/);
+    assert.match(tag[0], /role="switch"/);
+  }
+});
+
+test("the Litter screen never names the parts", () => {
+  const start = html.indexOf('id="screen-litter"');
+  const end = html.indexOf('id="screen-settings"');
+  assert.ok(start > 0 && end > start);
+  assert.doesNotMatch(html.slice(start, end), /litter-robot|whisker|homebody|api\b|esphome/i);
+});
+
+test("the sign-in is in Settings: password type, no stored value, Whisker named only there", () => {
+  const start = html.indexOf('id="litter-signin"');
+  const end = html.indexOf("</section>", start);
+  const block = html.slice(start, end);
+  assert.match(block, /<input[^>]*id="lts-password"[^>]*type="password"/);
+  assert.match(block, /autocomplete="current-password"/);
+  assert.match(block, /house Wi-Fi only/);
+  assert.doesNotMatch(block, /value=/);
+  const settings = html.indexOf('id="screen-settings"');
+  assert.ok(start > settings, "inside the Settings screen");
+  assert.doesNotMatch(html.replace(block, ""), /whisker/i);
 });

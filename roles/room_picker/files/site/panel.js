@@ -7,6 +7,7 @@ import { createMusicScreen } from "./panel-music.js";
 import { createClimateScreen } from "./panel-climate.js";
 import { createMoreScreens } from "./panel-more.js";
 import { createGarageScreen } from "./panel-garage.js";
+import { createLitterScreens } from "./panel-litter.js";
 import { button, el, icon, setText } from "./panel-dom.js";
 import { createPanelSettings } from "./panel-settings-controller.js";
 import { createSettingsScreens } from "./panel-settings.js";
@@ -16,7 +17,7 @@ import { apiRequest } from "./rooms-model.js";
 
 // The page's own screen name for each panel screen, so its polling rules (pairing,
 // devices, climate, garage) keep following what is on show.
-const PHONE_SCREEN = { listen: "listen", more: "listen", health: "listen", climate: "climate", garage: "garage", frame: "frame", gallery: "gallery", settings: "settings", screen: "listen", screensaver: "listen", "screensaver-styles": "listen" };
+const PHONE_SCREEN = { listen: "listen", more: "listen", health: "listen", climate: "climate", garage: "garage", litter: "litter", "litter-settings": "litter", frame: "frame", gallery: "gallery", settings: "settings", screen: "listen", screensaver: "listen", "screensaver-styles": "listen" };
 
 export function initPanel(host) {
   const root = document.documentElement;
@@ -217,6 +218,7 @@ export function initPanel(host) {
 
   createMusicScreen(api);
   createGarageScreen(api);
+  createLitterScreens(api);
   createClimateScreen(api);
   createMoreScreens(api);
   createSettingsScreens(api);

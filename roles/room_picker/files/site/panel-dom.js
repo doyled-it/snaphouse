@@ -4,6 +4,7 @@ export const ICONS = {
   listen: "M9 18V6l10-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zm10-2a3 3 0 1 1-3-3 3 3 0 0 1 3 3z",
   climate: "M12 3v18M5 7l14 10M19 7L5 17",
   garage: "M3 10l9-6 9 6v10H3zM7 20v-7h10v7M7 15.5h10",
+  litter: "M4 9h16l-1.5 10h-13zM7 9l1.5-4h7L17 9M9 14h6",
   more: "M5 7h14M5 12h14M5 17h14",
   back: "M15 5l-7 7 7 7",
 };

@@ -12,12 +12,16 @@ export function isPanel(search) {
 export const BACK_HASH = "#more";
 
 const SUB_SCREENS = ["frame", "gallery", "settings", "health", "screen", "screensaver", "screensaver-styles"];
-const TOP_SCREENS = ["listen", "climate", "garage", "more"];
+const TOP_SCREENS = ["listen", "climate", "garage", "litter", "more"];
+// The litter box's robot settings: its own screen with its own Back to Litter, so it is
+// not one of More's sub-screens (no strip Back to More); Litter stays lit on the rail.
+const LITTER_SCREENS = ["litter-settings"];
 
 function present(screen, visible) {
   if (screen === "frame") return Boolean(visible && visible.frame);
   if (screen === "climate") return Boolean(visible && visible.climate);
   if (screen === "garage") return Boolean(visible && visible.garage);
+  if (screen === "litter" || screen === "litter-settings") return Boolean(visible && visible.litter);
   // Screen and Screensaver need this panel's id (kiosk URL pid) to save anything.
   if (screen === "screen" || screen === "screensaver" || screen === "screensaver-styles") return Boolean(visible && visible.settings);
   return true;
@@ -31,7 +35,7 @@ export function resolvePanelScreen(hash, visible) {
   const [head, ...rest] = text.split("/");
   const raw = head.toLowerCase();
   const screen = raw === "art" ? "gallery" : raw;
-  if (![...TOP_SCREENS, ...SUB_SCREENS].includes(screen) || !present(screen, visible)) {
+  if (![...TOP_SCREENS, ...LITTER_SCREENS, ...SUB_SCREENS].includes(screen) || !present(screen, visible)) {
     return { screen: "listen", hash: "#listen" };
   }
   if ((screen === "frame" || screen === "gallery") && rest.length > 0) {
@@ -40,13 +44,14 @@ export function resolvePanelScreen(hash, visible) {
   return { screen, hash: `#${screen}` };
 }
 
-const RAIL_LABELS = { listen: "Music", climate: "Climate", garage: "Garage", more: "More" };
+const RAIL_LABELS = { listen: "Music", climate: "Climate", garage: "Garage", litter: "Litter", more: "More" };
 
 export function railItems(visible) {
   return TOP_SCREENS.filter((s) => present(s, visible)).map((screen) => ({ screen, label: RAIL_LABELS[screen] }));
 }
 
 export function railActive(screen) {
+  if (LITTER_SCREENS.includes(screen)) return "litter";
   return TOP_SCREENS.includes(screen) && screen !== "more" ? screen : "more";
 }
 

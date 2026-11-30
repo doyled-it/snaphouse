@@ -24,6 +24,10 @@ export function garagePollShown(screen, desktop) {
   return screen === "garage" || (desktop && screen === "listen");
 }
 
+export function litterPollShown(screen, desktop) {
+  return screen === "litter" || (desktop && screen === "listen");
+}
+
 // Which transport the Home hero shows. The phone keeps its rule (buttons for any
 // Bluetooth track). On the desktop a Bluetooth track with no player shows no
 // buttons, and an AirPlay track says to control it from the phone.

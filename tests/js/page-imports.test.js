@@ -13,7 +13,7 @@ import path from "node:path";
 const SITE = fileURLToPath(new URL("../../roles/room_picker/files/site/", import.meta.url));
 const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"(\.\/[^"]+)";/g;
 
-for (const file of ["rooms.js", "pair-controller.js", "devices-controller.js", "volume-slider.js", "nav-model.js", "panel.js", "panel-music.js", "panel-garage.js", "panel-climate.js", "panel-more.js", "panel-gallery-model.js", "crop-editor.js", "crop-overlay.js", "gallery-viewer.js", "rooms-model.js"]) {
+for (const file of ["rooms.js", "pair-controller.js", "devices-controller.js", "volume-slider.js", "nav-model.js", "panel.js", "panel-music.js", "panel-garage.js", "litter-card.js", "panel-litter.js", "panel-climate.js", "panel-more.js", "panel-gallery-model.js", "crop-editor.js", "crop-overlay.js", "gallery-viewer.js", "rooms-model.js"]) {
   test(`${file} imports only names the modules it imports actually export`, async () => {
     const source = readFileSync(path.join(SITE, file), "utf8");
     let checked = 0;
@@ -58,4 +58,47 @@ test("a refused garage settings write puts the remote switch back to the server'
   const reset = refused.indexOf("setGarageSwitch(garageWritten.remote === true)");
   assert.ok(reset >= 0, "the refused branch resets the switch");
   assert.ok(reset < refused.indexOf("throw"), "and does so before it throws");
+});
+
+test("rooms.js wires the Litter card to litter-model.js and the visibility and poll rules", () => {
+  const source = readFileSync(path.join(SITE, "rooms.js"), "utf8");
+  assert.match(source, /from "\.\/litter-model\.js"/);
+  assert.match(source, /from "\.\/litter-card\.js"/);
+  assert.match(source, /litterTabVisible/);
+  assert.match(source, /litterPollShown\(state\.screen, desktopMode\)/);
+  assert.match(source, /timers\.add\(litterTick, LITTER_MS\)/);
+});
+
+test("the Litter command goes out from one call site and is never retried", () => {
+  const source = readFileSync(path.join(SITE, "litter-card.js"), "utf8");
+  const sends = source.match(/litter\/command"/g) || [];
+  assert.equal(sends.length, 1, "one call site for the command");
+  assert.doesNotMatch(source, /retry\(\)\s*;?\s*\n.*litter\/command/);
+});
+
+test("the Whisker password never reaches storage, the URL or a log", () => {
+  const source = readFileSync(path.join(SITE, "litter-card.js"), "utf8");
+  assert.doesNotMatch(source, /localStorage|sessionStorage|indexedDB|console\.|location\.|history\./);
+  const body = source.match(/async function onSignIn[\s\S]*?\n  \}\n/)[0];
+  assert.match(body, /finally\s*\{[\s\S]*q\.password\.value = ""/);
+  assert.match(body, /q\.email\.value = ""/);
+  // The password goes into exactly one request body.
+  assert.equal((source.match(/signInBody\(/g) || []).length, 1);
+});
+
+test("the sign-in form can never put the password in a URL: method post, no field names", () => {
+  const html = readFileSync(path.join(SITE, "index.html"), "utf8");
+  const form = html.match(/<form[^>]*id="lts-form"[^>]*>/)[0];
+  assert.match(form, /method="post"/);
+  const block = html.slice(html.indexOf('id="lts-form"'), html.indexOf("</form>", html.indexOf('id="lts-form"')));
+  assert.doesNotMatch(block, /\bname=/);
+  assert.match(block, /autocomplete="username"/);
+  assert.match(block, /autocomplete="current-password"/);
+});
+
+test("rooms.js hands the panel the settings sentence as well as the command line", () => {
+  const source = readFileSync(path.join(SITE, "rooms.js"), "utf8");
+  assert.match(source, /litterSettingsNotice: \(\) => litterCard\.settingsNotice\(\)/);
+  const panel = readFileSync(path.join(SITE, "panel-litter.js"), "utf8");
+  assert.match(panel, /host\.litterSettingsNotice\(\)/);
 });

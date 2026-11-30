@@ -815,6 +815,15 @@ litter card shows and once a minute elsewhere, and after a command every 2 s for
 or until the document changes. homebody itself polls Whisker every 30 s (the robot and activity) and every
 15 minutes (pets), but a command makes the next poll due at once.
 
+*Litter page half (snaphouse).* The Litter tab (phone, desktop and panel), the desktop Home chip and the Settings
+sign-in read this contract only through `litter-model.js` (`parseLitterText` for the block, `commandBody` for the
+command table, `signInBody` for sign-in). The page sends a command once and never retries it, shows the hub's
+`error` sentence as written for a refusal, treats 504 as pending until the next poll settles it, puts the control
+back on any other error, and clears both sign-in fields after every sign-in request. It polls at the pace above and
+needs no new field: any change to the block's shape or the command table updates the fixture, `litter-model.js`
+and its tests together. UI copy never says Litter-Robot, homebody or API; Whisker appears only in homebody's own
+sentences and in the Settings sign-in section.
+
 *Litter sample fixture.* The sample document lives in homebody's `tests/fixtures/litter_status_sample.json`,
 with a byte copy at `tests/js/fixtures/homebody-litter.json` in this repo. The two must change together:
 homebody's test builds the document from the real code and compares it with its sample, and this repo's

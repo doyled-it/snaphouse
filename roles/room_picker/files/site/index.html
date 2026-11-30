@@ -526,6 +526,107 @@
         </section>
       </section>
 
+      <!-- Litter box: the robot now, two buttons that ask once more, its settings, the
+           cats and the recent list. Hidden with its tab when the hub has no litter block. -->
+      <section class="screen lt-screen" id="screen-litter" aria-label="Litter box" hidden>
+        <div class="lt-col lt-col-a">
+          <section id="lt-panel" class="section panel lt-card" aria-labelledby="lt-h">
+            <h2 id="lt-h" class="section-h">Litter box</h2>
+            <div id="lt-head" class="lt-head">
+              <p id="lt-word" class="ga-word lt-word" aria-live="polite">--</p>
+              <span id="lt-dot" class="lt-dot" aria-hidden="true"></span>
+              <span id="lt-online" class="lt-online"></span>
+            </div>
+            <p id="lt-lastseen" class="ga-duration" hidden></p>
+            <div id="lt-signedout" hidden>
+              <p class="ga-word lt-out-word">Not signed in</p>
+              <p id="lt-line" class="settings-note"></p>
+              <p><a class="btn lt-ghost lt-link" href="#settings">Open Settings</a></p>
+            </div>
+            <div id="lt-gauges" class="lt-gauges">
+              <div class="lt-gauge">
+                <div class="lt-gauge-top"><span class="field-label">Waste drawer</span><b id="lt-drawer-pct">--</b></div>
+                <div id="lt-drawer-bar" class="lt-bar"><i id="lt-drawer-fill"></i></div>
+              </div>
+              <div class="lt-gauge">
+                <div class="lt-gauge-top"><span class="field-label">Litter</span><b id="lt-litter-pct">--</b></div>
+                <div class="lt-bar"><i id="lt-litter-fill"></i></div>
+              </div>
+            </div>
+            <p id="lt-facts" class="ga-duration lt-facts"></p>
+            <div id="lt-buttons" class="ga-buttons">
+              <button id="lt-clean" type="button" class="btn ga-btn">Clean now</button>
+              <button id="lt-reset" type="button" class="btn ga-btn lt-ghost">Empty drawer reset</button>
+            </div>
+            <div id="lt-confirm" class="ga-confirm" hidden>
+              <p id="lt-confirm-text" class="ga-confirm-text"></p>
+              <div class="ga-buttons">
+                <button id="lt-confirm-go" type="button" class="btn ga-btn">Start</button>
+                <button id="lt-confirm-cancel" type="button" class="btn-ghost ga-btn">Cancel</button>
+              </div>
+            </div>
+            <p id="lt-sent" class="ga-sent" role="status" hidden></p>
+            <p id="lt-error" class="fs-error" role="alert" hidden></p>
+            <p id="lt-note" class="settings-note">Clean and reset ask once more before they run.</p>
+          </section>
+
+          <section id="lt-controls" class="section panel lt-card" aria-labelledby="lt-c-h">
+            <div class="group-head">
+              <h2 id="lt-c-h" class="section-h">Robot settings</h2>
+              <span class="save-status" data-status="litter" role="status"></span>
+            </div>
+            <div class="lt-row">
+              <span id="lt-night-l" class="field-label">Night light</span>
+              <div id="lt-night" class="lt-seg" role="group" aria-labelledby="lt-night-l">
+                <button type="button" class="chip" data-value="auto">Auto</button>
+                <button type="button" class="chip" data-value="on">On</button>
+                <button type="button" class="chip" data-value="off">Off</button>
+              </div>
+            </div>
+            <div class="lt-slide">
+              <div class="lt-gauge-top"><label id="lt-bright-l" for="lt-bright" class="field-label">Night light brightness</label><b id="lt-bright-v">--</b></div>
+              <input id="lt-bright" class="lt-range" type="range" min="0" max="100" step="1" value="0" />
+            </div>
+            <div class="cl-switch-row">
+              <span id="lt-lock-l">Panel lock</span>
+              <button id="lt-lock" type="button" class="toggle" role="switch" aria-checked="false" aria-labelledby="lt-lock-l">Off</button>
+            </div>
+            <div class="cl-switch-row lt-sleep">
+              <span id="lt-sleep-l">Sleep mode<small id="lt-sleep-window"></small></span>
+              <button id="lt-sleep" type="button" class="toggle" role="switch" aria-checked="false" aria-labelledby="lt-sleep-l">Off</button>
+            </div>
+            <div class="lt-row">
+              <span id="lt-wait-l" class="field-label">Wait after a visit</span>
+              <div id="lt-wait" class="lt-seg" role="group" aria-labelledby="lt-wait-l">
+                <button type="button" class="chip" data-value="3">3</button>
+                <button type="button" class="chip" data-value="7">7</button>
+                <button type="button" class="chip" data-value="15">15</button>
+                <button type="button" class="chip" data-value="25">25</button>
+                <button type="button" class="chip" data-value="30">30</button>
+              </div>
+            </div>
+            <div class="lt-slide">
+              <div class="lt-gauge-top"><label id="lt-volume-l" for="lt-volume" class="field-label">Volume</label><b id="lt-volume-v">--</b></div>
+              <input id="lt-volume" class="lt-range" type="range" min="0" max="100" step="1" value="0" />
+            </div>
+            <p id="lt-controls-error" class="fs-error" role="alert" hidden></p>
+          </section>
+        </div>
+        <div class="lt-col lt-col-b">
+          <section id="lt-cats-panel" class="section panel lt-card" aria-labelledby="lt-cats-h">
+            <h2 id="lt-cats-h" class="section-h">Cats</h2>
+            <ul id="lt-cats" class="lt-cats"></ul>
+            <p id="lt-cats-empty" class="settings-note" hidden>No cats yet.</p>
+            <p class="settings-note lt-cats-note">A trend appears after two weigh-ins.</p>
+          </section>
+          <section id="lt-recent-panel" class="section panel lt-card" aria-labelledby="lt-r-h">
+            <h2 id="lt-r-h" class="section-h">Recent</h2>
+            <ul id="lt-recent" class="lt-recent"></ul>
+            <p id="lt-recent-empty" class="settings-note" hidden>Nothing yet.</p>
+          </section>
+        </div>
+      </section>
+
       <section class="screen" id="screen-settings" aria-label="Settings" hidden>
         <!-- Pair a phone: make the hub discoverable for a short window. The hub
              accepts the first phone that asks, so there is no code to read here:
@@ -595,6 +696,29 @@
           <p id="dev-error" class="fs-error" role="alert" hidden></p>
         </section>
 
+        <!-- Litter box sign-in: the box's account, entered here once. Shown only while the
+             hub has the litter module on. The password is sent once and the fields are
+             cleared whatever the answer. -->
+        <section id="litter-signin" class="section panel" aria-labelledby="lts-h" hidden>
+          <h2 id="lts-h" class="section-h">Litter box</h2>
+          <p id="lts-state" class="settings-note"></p>
+          <form id="lts-form" class="lts-form" method="post" action="#settings" autocomplete="on">
+            <label class="field-label" for="lts-email">Whisker email</label>
+            <input id="lts-email" class="text" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" />
+            <label class="field-label" for="lts-password">Whisker password</label>
+            <input id="lts-password" class="text" type="password" autocomplete="current-password" maxlength="200" />
+            <div class="ga-buttons">
+              <button id="lts-go" type="submit" class="btn ga-btn">Sign in</button>
+            </div>
+          </form>
+          <div id="lts-out" hidden>
+            <button id="lts-signout" type="button" class="btn-ghost ga-btn">Sign out</button>
+          </div>
+          <p id="lts-note" class="settings-note">Sign-in works from the house Wi-Fi only. Your password is sent once and is not kept.</p>
+          <p id="lts-error" class="fs-error" role="alert" hidden></p>
+          <p id="lts-ok" class="ga-sent" role="status" hidden></p>
+        </section>
+
         <!-- Machines that stopped answering or failed a check, with the plain reason. -->
         <section id="needs-attention" class="section panel" aria-labelledby="na-h" hidden>
           <h2 id="na-h" class="section-h">Needs attention</h2>
@@ -638,6 +762,10 @@
       <button type="button" class="tab" data-screen="garage" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6v10H3z"/><path d="M7 20v-7h10v7M7 15.5h10"/></svg>
         <span>Garage</span>
+      </button>
+      <button type="button" class="tab" data-screen="litter" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1.5 10h-13z"/><path d="M7 9l1.5-4h7L17 9M9 14h6"/></svg>
+        <span>Litter</span>
       </button>
       <button type="button" class="tab" data-screen="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>

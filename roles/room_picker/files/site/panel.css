@@ -1314,3 +1314,288 @@ html[data-panel] .p-amb-fill[data-glide="1"] {
     transition: none;
   }
 }
+
+/* ---- Litter ---- */
+html[data-panel] .p-litter {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 12px;
+}
+html[data-panel] .p-litter-info,
+html[data-panel] .p-litter-side {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+}
+html[data-panel] .p-litter-word {
+  font-size: 48px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--green-text, #a9cfa9);
+}
+html[data-panel] .p-litter-word[data-tone="busy"] {
+  color: var(--accent);
+}
+html[data-panel] .p-litter-word[data-tone="warn"] {
+  color: var(--yellow, #d8c766);
+}
+html[data-panel] .p-litter-word[data-tone="dim"] {
+  color: var(--ink-2);
+}
+html[data-panel] .p-litter-sub {
+  font-size: 20px;
+  color: oklch(0.82 0.02 var(--h, 255));
+}
+html[data-panel] .p-litter-gauges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-panel] .p-litter-gauge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+}
+html[data-panel] .p-litter-gname {
+  width: 84px;
+}
+html[data-panel] .p-litter-gpct {
+  width: 60px;
+  text-align: right;
+}
+html[data-panel] .p-litter-bar {
+  flex: 1;
+  height: 16px;
+  border-radius: 999px;
+  background: oklch(1 0 0 / 0.1);
+  overflow: hidden;
+}
+html[data-panel] .p-litter-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+html[data-panel] .p-litter-bar[data-warn="true"] i {
+  background: var(--yellow, #d8c766);
+}
+html[data-panel] .p-litter-note {
+  font-size: 20px;
+  color: var(--yellow, #d8c766);
+}
+html[data-panel] .p-litter-btns {
+  display: flex;
+  gap: 10px;
+  margin-top: auto;
+}
+html[data-panel] .p-litter-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 64px;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-panel] .p-litter-btn + .p-litter-btn {
+  background: oklch(1 0 0 / 0.12);
+  color: inherit;
+}
+html[data-panel] .p-litter-btn[data-armed="true"] {
+  background: oklch(0.78 0.16 75);
+  color: oklch(0.18 0.03 75);
+}
+html[data-panel] .p-litter-btn:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-litter-h {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: oklch(0.78 0.02 var(--h, 255));
+}
+html[data-panel] .p-litter-cats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+html[data-panel] .p-litter-cat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 26px;
+}
+html[data-panel] .p-litter-cat b {
+  font-size: 30px;
+}
+html[data-panel] .p-litter-catname small {
+  display: block;
+  font-size: 20px;
+  color: oklch(0.78 0.02 var(--h, 255));
+}
+html[data-panel] .p-litter-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html[data-panel] .p-litter-line {
+  font-size: 20px;
+  color: oklch(0.86 0.02 var(--h, 255));
+  line-height: 1.4;
+}
+html[data-panel] .p-litter-open {
+  flex: none;
+  min-height: 56px;
+  margin-top: auto;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  background: oklch(1 0 0 / 0.12);
+  color: inherit;
+}
+html[data-panel] .p-litter-open:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-litter-set {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-panel] .p-litter-sethead {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+html[data-panel] .p-litter-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 0 14px 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 26px;
+  font-weight: 700;
+}
+html[data-panel] .p-litter-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr auto;
+  gap: 10px 12px;
+}
+html[data-panel] .p-litter-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 10px 14px;
+}
+html[data-panel] .p-litter-seg {
+  display: flex;
+  gap: 6px;
+}
+html[data-panel] .p-litter-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 56px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  background: oklch(1 0 0 / 0.1);
+  color: inherit;
+}
+html[data-panel] .p-litter-chip[data-on="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html[data-panel] .p-litter-chip:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-litter-step,
+html[data-panel] .p-litter-swrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 22px;
+}
+html[data-panel] .p-litter-sctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+html[data-panel] .p-litter-sbtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: oklch(0.34 0.05 var(--h, 255));
+  color: inherit;
+}
+html[data-panel] .p-litter-sbtn:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-litter-sval {
+  min-width: 56px;
+  text-align: center;
+  font-size: 22px;
+}
+html[data-panel] .p-litter-sw {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 52px;
+  border: 0;
+  border-radius: 999px;
+  background: oklch(1 0 0 / 0.18);
+}
+html[data-panel] .p-litter-sw::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #fff;
+}
+html[data-panel] .p-litter-sw[aria-checked="true"] {
+  background: var(--accent);
+}
+html[data-panel] .p-litter-sw[aria-checked="true"]::after {
+  left: 28px;
+}
+html[data-panel] .p-litter-sw:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-litter-setnote {
+  flex: none;
+}
+html[data-panel] .p-litter[data-solo="true"] .p-litter-info {
+  grid-column: 1 / -1;
+}
