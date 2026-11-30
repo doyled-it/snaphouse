@@ -1301,3 +1301,130 @@ def test_crop_an_ente_piece_is_allowed_though_ente_writes_are_not(ente_client):
     assert status == 200, body
     piece = next(p for p in _index(ente_client.app)["pieces"] if p["id"] == "ente-alb1/f1.jpg")
     assert piece["crop"]["w"] == w
+
+
+# --------------------------------------------------------------------------- #
+# Per-frame art settings
+# --------------------------------------------------------------------------- #
+
+
+def test_settings_with_frame_seeds_and_publishes_that_frames_entry(client):
+    client.post_json("/api/art/settings", {"rotate_minutes": 120})
+    status, body = client.post_json(
+        "/api/art/settings", {"frame": OTHER, "rotate_minutes": 30}
+    )
+    assert status == 200
+    assert body == {
+        "frame": OTHER,
+        "rotate_minutes": 30,
+        "folders_enabled": ["Collection"],
+    }
+    doc = _control(client.app)
+    assert doc["settings"]["rotate_minutes"] == 120
+    assert doc["frames"] == {
+        OTHER: {"rotate_minutes": 30, "folders_enabled": ["Collection"]}
+    }
+    assert FRAME not in doc["frames"]
+
+
+def test_settings_without_frame_is_unchanged_and_publishes_empty_frames(client):
+    status, body = client.post_json("/api/art/settings", {"rotate_minutes": 60})
+    assert status == 200
+    assert body == {"rotate_minutes": 60}
+    assert _control(client.app)["frames"] == {}
+
+
+def test_settings_with_frame_writes_folders_enabled(client):
+    client.post_json("/api/art/folder/create", {"name": "Photos"})
+    status, body = client.post_json(
+        "/api/art/settings", {"frame": FRAME, "folders_enabled": ["Photos"]}
+    )
+    assert status == 200
+    assert body["folders_enabled"] == ["Photos"]
+    assert _control(client.app)["frames"][FRAME]["folders_enabled"] == ["Photos"]
+
+
+def test_settings_frame_unknown_is_404_malformed_is_400(client):
+    status, _ = client.post_json("/api/art/settings", {"frame": "ghost", "rotate_minutes": 30})
+    assert status == 404
+    for bad in ("../x", "A B", 5, ""):
+        status, _ = client.post_json("/api/art/settings", {"frame": bad, "rotate_minutes": 30})
+        assert status == 400
+    assert _control(client.app)["frames"] == {}
+
+
+def test_settings_frame_validation_reuses_interval_and_folder_rules(client):
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "rotate_minutes": 7})
+    assert status == 400
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "folders_enabled": ["Nope"]})
+    assert status == 404
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "folders_enabled": "x"})
+    assert status == 400
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME})
+    assert status == 400
+    assert _control(client.app)["frames"] == {}
+
+
+def test_settings_frame_refuses_min_aspect(client):
+    status, _ = client.post_json(
+        "/api/art/settings", {"frame": FRAME, "rotate_minutes": 30, "min_aspect": 1.5}
+    )
+    assert status == 400
+    assert _control(client.app)["frames"] == {}
+
+
+def test_folder_enable_with_frame_is_per_frame(client):
+    client.post_json("/api/art/folder/create", {"name": "Photos"})
+    client.post_json("/api/art/folder/enable", {"name": "Photos", "enabled": True})
+    status, body = client.post_json(
+        "/api/art/folder/enable", {"name": "Photos", "enabled": False, "frame": OTHER}
+    )
+    assert status == 200 and body["enabled"] is False
+    doc = _control(client.app)
+    assert "Photos" in doc["settings"]["folders_enabled"]
+    assert doc["frames"][OTHER]["folders_enabled"] == ["Collection"]
+    photos = [f for f in _index(client.app)["folders"] if f["name"] == "Photos"][0]
+    assert photos["enabled"] is True and photos["frames"] == {OTHER: False}
+    status, _ = client.post_json(
+        "/api/art/folder/enable", {"name": "Photos", "enabled": True, "frame": "ghost"}
+    )
+    assert status == 404
+
+
+def test_publish_leaves_out_frames_not_in_the_inventory(tmp_path):
+    app = _make_app(tmp_path, frames=(FRAME, OTHER))
+    app.library.set_frame_settings(OTHER, rotate_minutes=30)
+    app.library.set_frame_settings("gone", rotate_minutes=30)
+    app.publish()
+    assert set(_control(app)["frames"]) == {OTHER}
+    assert set(_index(app)["folders"][0]["frames"]) == {OTHER}
+    # Stored, not deleted.
+    assert "gone" in app.library.control()["frames"]
+
+
+def test_settings_frame_malformed_id_on_folder_enable_is_400(client):
+    for bad in ("A B", 5):
+        status, _ = client.post_json(
+            "/api/art/folder/enable", {"name": "Collection", "enabled": True, "frame": bad}
+        )
+        assert status == 400
+
+
+def test_settings_frame_bool_interval_is_400(client):
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "rotate_minutes": True})
+    assert status == 400
+    assert _control(client.app)["frames"] == {}
+
+
+def test_settings_frame_duplicate_folders_collapsed(client):
+    status, body = client.post_json(
+        "/api/art/settings", {"frame": FRAME, "folders_enabled": ["Collection", "Collection"]}
+    )
+    assert status == 200
+    assert body["folders_enabled"] == ["Collection"]
+
+
+def test_settings_frame_non_string_folder_is_400(client):
+    status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "folders_enabled": [5]})
+    assert status == 400
+    assert _control(client.app)["frames"] == {}

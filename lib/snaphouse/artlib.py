@@ -122,6 +122,9 @@ def _refuse_if_ente(value, *, creating: bool = False, piece: bool = False) -> No
 
 
 _FOLDER_NAME_RE = re.compile(r"^[A-Za-z0-9 _-]{1,40}$")
+#: Same shape as framecontrol.FRAME_ID_RE (an inventory key); kept here so the
+#: stored ``frames`` map can be checked without importing framecontrol.
+_FRAME_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _TRASH_STAMP_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$")
 
@@ -269,11 +272,14 @@ class Library:
         if self._reconcile_ente(control, [a.folder for a in albums]):
             self._save_state(control)
         enabled = set(control["settings"]["folders_enabled"])
+        frame_enabled = {
+            frame: set(entry["folders_enabled"]) for frame, entry in control["frames"].items()
+        }
 
         pieces.sort(key=lambda piece: piece["id"])
         pieces.extend(sorted(ente_pieces, key=lambda piece: piece["id"]))
-        folders = self._build_folders(folder_counts, enabled)
-        folders.extend(self._build_ente_folders(albums, ente_pieces, enabled))
+        folders = self._build_folders(folder_counts, enabled, frame_enabled)
+        folders.extend(self._build_ente_folders(albums, ente_pieces, enabled, frame_enabled))
         trash = self._build_trash(referenced, ensure_thumbnails)
         self._prune_thumbnails(referenced)
         self._prune_ente(ente_keep)
@@ -374,8 +380,12 @@ class Library:
 
     @staticmethod
     def _build_ente_folders(
-        albums: list[EnteAlbum], pieces: list[dict], enabled: set[str]
+        albums: list[EnteAlbum],
+        pieces: list[dict],
+        enabled: set[str],
+        frame_enabled: Optional[dict] = None,
     ) -> list[dict]:
+        frame_enabled = frame_enabled or {}
         counts: dict[str, int] = {}
         for piece in pieces:
             counts[piece["folder"]] = counts.get(piece["folder"], 0) + 1
@@ -384,6 +394,7 @@ class Library:
                 "name": album.folder,
                 "count": counts.get(album.folder, 0),
                 "enabled": album.folder in enabled,
+                "frames": {f: album.folder in on for f, on in frame_enabled.items()},
                 "builtin": False,
                 "source": ENTE_SOURCE,
                 "title": album.title,
@@ -406,6 +417,12 @@ class Library:
         settings["folders_enabled"] = settings["folders_enabled"] + [
             f for f in new if f not in settings["folders_enabled"]
         ]
+        # A frame with its own entry gets the new album once too; the id is now in
+        # ``ente_seen``, so a frame that later switches it off keeps it off.
+        for entry in control["frames"].values():
+            entry["folders_enabled"] = entry["folders_enabled"] + [
+                f for f in new if f not in entry["folders_enabled"]
+            ]
         return True
 
     def _ente_album_exists(self, folder: str) -> bool:
@@ -450,12 +467,19 @@ class Library:
             raise ArtError(404, "That piece is no longer in the library.")
         return path
 
-    def _build_folders(self, counts: dict[str, int], enabled: set[str]) -> list[dict]:
+    def _build_folders(
+        self,
+        counts: dict[str, int],
+        enabled: set[str],
+        frame_enabled: Optional[dict] = None,
+    ) -> list[dict]:
+        frame_enabled = frame_enabled or {}
         folders = [
             {
                 "name": BUILTIN_FOLDER,
                 "count": counts.get(BUILTIN_FOLDER, 0),
                 "enabled": BUILTIN_FOLDER in enabled,
+                "frames": {f: BUILTIN_FOLDER in on for f, on in frame_enabled.items()},
                 "builtin": True,
             }
         ]
@@ -465,6 +489,7 @@ class Library:
                     "name": name,
                     "count": counts[name],
                     "enabled": name in enabled,
+                    "frames": {f: name in on for f, on in frame_enabled.items()},
                     "builtin": False,
                 }
             )
@@ -968,6 +993,16 @@ class Library:
         if old_name in folders:
             folders = [new_name if f == old_name else f for f in folders]
             control["settings"]["folders_enabled"] = folders
+            changed = True
+        else:
+            changed = False
+        for entry in control["frames"].values():
+            if old_name in entry["folders_enabled"]:
+                entry["folders_enabled"] = [
+                    new_name if f == old_name else f for f in entry["folders_enabled"]
+                ]
+                changed = True
+        if changed:
             self._save_state(control)
         return new_name
 
@@ -987,34 +1022,112 @@ class Library:
 
         control = self._load_state()
         folders = control["settings"]["folders_enabled"]
-        if folder in folders:
+        changed = folder in folders
+        if changed:
             control["settings"]["folders_enabled"] = [f for f in folders if f != folder]
+        for entry in control["frames"].values():
+            if folder in entry["folders_enabled"]:
+                entry["folders_enabled"] = [f for f in entry["folders_enabled"] if f != folder]
+                changed = True
+        if changed:
             self._save_state(control)
         return folder
 
-    def set_folder_enabled(self, name: str, enabled: bool) -> bool:
-        """Turn rotation on or off for a folder (stored by name)."""
+    def set_folder_enabled(self, name: str, enabled: bool, frame: Optional[str] = None) -> bool:
+        """Turn rotation on or off for a folder (stored by name).
+
+        With ``frame`` (an id the caller already validated) only that frame's own
+        list changes; the frame's entry is seeded from the shared values first if
+        it has none.
+        """
         folder = self._validate_folder_name(name)
+        self._require_folder_exists(folder)
+        control = self._load_state()
+        target = (
+            self._frame_entry(control, frame) if frame is not None else control["settings"]
+        )
+        folders = list(target["folders_enabled"])
+        if enabled and folder not in folders:
+            folders.append(folder)
+        elif not enabled and folder in folders:
+            folders = [f for f in folders if f != folder]
+        target["folders_enabled"] = folders
+        self._save_state(control)
+        return enabled
+
+    def _require_folder_exists(self, folder: str) -> None:
         if _is_ente_name(folder):
             # The reserved prefix is never an art folder: only a mirrored album.
             if not self._ente_album_exists(folder):
                 raise ArtError(404, "That folder does not exist.")
         elif folder != BUILTIN_FOLDER and not (self.root / folder).is_dir():
             raise ArtError(404, "That folder does not exist.")
+
+    def _folder_exists(self, folder: str) -> bool:
+        try:
+            self._require_folder_exists(folder)
+        except ArtError:
+            return False
+        return True
+
+    def _frame_entry(self, control: dict, frame: str) -> dict:
+        """The frame's own settings, created from the shared values on first use.
+
+        Folders that no longer exist (removed over SMB, so the shared list still
+        names them) are left out of the seed."""
+        entry = control["frames"].get(frame)
+        if entry is None:
+            settings = control["settings"]
+            entry = {
+                "rotate_minutes": settings["rotate_minutes"],
+                "folders_enabled": [
+                    f for f in settings["folders_enabled"] if self._folder_exists(f)
+                ],
+            }
+            control["frames"][frame] = entry
+        return entry
+
+    def set_frame_settings(
+        self,
+        frame: str,
+        rotate_minutes=None,
+        folders_enabled=None,
+    ) -> dict:
+        """Write one frame's own ``rotate_minutes`` and/or ``folders_enabled``.
+
+        Everything is validated before anything is stored, so a refusal changes
+        nothing. The entry is seeded from the shared values on the frame's first
+        write. ``frame`` is an id the caller already checked against the inventory.
+        """
+        if rotate_minutes is None and folders_enabled is None:
+            raise ArtError(400, "There was nothing to change.")
+        if rotate_minutes is not None and (
+            isinstance(rotate_minutes, bool) or rotate_minutes not in ALLOWED_INTERVALS
+        ):
+            raise ArtError(400, "That is not one of the allowed rotation intervals.")
+        cleaned: Optional[list[str]] = None
+        if folders_enabled is not None:
+            if not isinstance(folders_enabled, list):
+                raise ArtError(400, "The enabled folders must be a list of folder names.")
+            cleaned = []
+            for item in folders_enabled:
+                name = self._validate_folder_name(item)
+                self._require_folder_exists(name)
+                if name not in cleaned:
+                    cleaned.append(name)
         control = self._load_state()
-        folders = list(control["settings"]["folders_enabled"])
-        if enabled and folder not in folders:
-            folders.append(folder)
-        elif not enabled and folder in folders:
-            folders = [f for f in folders if f != folder]
-        control["settings"]["folders_enabled"] = folders
+        entry = self._frame_entry(control, frame)
+        if rotate_minutes is not None:
+            entry["rotate_minutes"] = rotate_minutes
+        if cleaned is not None:
+            entry["folders_enabled"] = cleaned
         self._save_state(control)
-        return enabled
+        return dict(entry)
 
     # -- settings and commands -------------------------------------------- #
 
     def set_interval(self, minutes: int) -> int:
-        """Set the rotation interval; only the allowed set is accepted."""
+        """Set the shared rotation interval; only the allowed set is accepted."""
         if minutes not in ALLOWED_INTERVALS:
             raise ArtError(400, "That is not one of the allowed rotation intervals.")
         control = self._load_state()
@@ -1329,6 +1442,7 @@ class Library:
                 "min_aspect": MIN_ASPECT,
                 "ente_seen": [],
             },
+            "frames": {},
             "command": None,
         }
 
@@ -1363,6 +1477,28 @@ class Library:
                 and min_aspect > 0
             ):
                 state["settings"]["min_aspect"] = min_aspect
+        frames = data.get("frames")
+        if isinstance(frames, dict):
+            # Per-frame settings are additive: older state has no ``frames`` and
+            # every frame then follows the shared values. An entry that is not
+            # well formed is dropped, so that frame falls back to shared.
+            for frame_id, entry in frames.items():
+                if not isinstance(frame_id, str) or not _FRAME_ID_RE.match(frame_id):
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                minutes = entry.get("rotate_minutes")
+                folders = entry.get("folders_enabled")
+                if (
+                    isinstance(minutes, bool)
+                    or minutes not in ALLOWED_INTERVALS
+                    or not isinstance(folders, list)
+                ):
+                    continue
+                state["frames"][frame_id] = {
+                    "rotate_minutes": minutes,
+                    "folders_enabled": [f for f in folders if isinstance(f, str)],
+                }
         command = data.get("command")
         if isinstance(command, dict) and isinstance(command.get("seq"), int):
             # ``frame`` is additive: a command stored before per-frame commands has

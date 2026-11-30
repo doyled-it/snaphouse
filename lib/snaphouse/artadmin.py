@@ -244,8 +244,14 @@ class ArtAdmin:
         files are written atomically, so a reader never sees a half-written one.
         """
         index = self.library.scan(ensure_thumbnails=False)
-        _atomic_write_json(self.index_path, index)
         control = self.library.control()
+        # A stored per-frame entry for a frame that has left the inventory is kept
+        # but not published, so readers never see a frame that no longer exists.
+        known = set(self.frame.frames)
+        control["frames"] = {k: v for k, v in control["frames"].items() if k in known}
+        for folder in index["folders"]:
+            folder["frames"] = {k: v for k, v in folder["frames"].items() if k in known}
+        _atomic_write_json(self.index_path, index)
         _atomic_write_json(self.control_path, control)
         _atomic_write_json(self.frame_control_path, self.frame.document())
         if self.panels is not None and self.panel_settings_path is not None:
@@ -447,10 +453,32 @@ class ArtAdmin:
         enabled = data.get("enabled")
         if not isinstance(enabled, bool):
             raise ArtError(400, "The enabled flag must be true or false.")
-        return {"name": name, "enabled": self.library.set_folder_enabled(name, enabled)}
+        # Optional ``frame`` switches the folder for that frame only.
+        frame = data.get("frame")
+        if frame is not None:
+            self.frame.require_frame(frame)
+        return {
+            "name": name,
+            "enabled": self.library.set_folder_enabled(name, enabled, frame=frame),
+        }
 
     def _settings(self, handler: "_Handler", body: bytes, prepared=None) -> dict:
         data = _json_body(body)
+        frame = data.get("frame")
+        if frame is not None:
+            # A per-frame write: that frame's own interval and enabled folders.
+            # The frame is checked against the inventory first (400 malformed,
+            # 404 unknown); the shared landscape cutoff is never set per frame.
+            self.frame.require_frame(frame)
+            if "min_aspect" in data:
+                raise ArtError(400, "The landscape cutoff is shared by every frame.")
+            minutes = data.get("rotate_minutes")
+            if minutes is not None and (not isinstance(minutes, int) or isinstance(minutes, bool)):
+                raise ArtError(400, "That is not one of the allowed rotation intervals.")
+            entry = self.library.set_frame_settings(
+                frame, rotate_minutes=minutes, folders_enabled=data.get("folders_enabled")
+            )
+            return {"frame": frame, **entry}
         minutes = data.get("rotate_minutes")
         if not isinstance(minutes, int) or isinstance(minutes, bool):
             raise ArtError(400, "That is not one of the allowed rotation intervals.")

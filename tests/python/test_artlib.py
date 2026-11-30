@@ -1714,3 +1714,190 @@ def test_command_show_accepts_a_tall_piece_with_a_crop(tmp_path):
         library.command("show", "tall.jpg")
     library.set_crop("tall.jpg", _crop_for(1000, 2000, w=0.8))
     assert library.command("show", "tall.jpg")["piece"] == "tall.jpg"
+
+
+# --------------------------------------------------------------------------- #
+# Per-frame art settings (the ``frames`` map in the control file)
+# --------------------------------------------------------------------------- #
+
+
+def test_control_has_empty_frames_map_by_default(tmp_path):
+    library = _make_library(tmp_path)
+    assert library.control()["frames"] == {}
+
+
+def test_frame_write_seeds_entry_from_shared_then_stores(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_folder_enabled("Prints", True)
+    library.set_interval(120)
+
+    result = library.set_frame_settings("nightstand", rotate_minutes=30)
+
+    assert result == {"rotate_minutes": 30, "folders_enabled": ["Collection", "Prints"]}
+    control = library.control()
+    assert control["frames"] == {"nightstand": result}
+    # Shared keys are untouched.
+    assert control["settings"]["rotate_minutes"] == 120
+    assert control["settings"]["folders_enabled"] == ["Collection", "Prints"]
+
+
+def test_shared_writes_leave_frame_entries_alone(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_frame_settings("nightstand", rotate_minutes=30)
+    library.set_interval(720)
+    library.set_folder_enabled("Prints", True)
+    entry = library.control()["frames"]["nightstand"]
+    assert entry == {"rotate_minutes": 30, "folders_enabled": ["Collection"]}
+
+
+def test_other_frame_has_no_entry_until_its_own_write(tmp_path):
+    library = _make_library(tmp_path)
+    library.set_frame_settings("nightstand", rotate_minutes=30)
+    assert "office" not in library.control()["frames"]
+
+
+def test_frame_folders_enabled_list_validated_and_stored(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    out = library.set_frame_settings(
+        "office", folders_enabled=["Prints", "Prints", "Collection"]
+    )
+    assert out["folders_enabled"] == ["Prints", "Collection"]
+    for bad in (["Nope"], "Prints", [1], ["../x"]):
+        with pytest.raises(ArtError) as excinfo:
+            library.set_frame_settings("office", folders_enabled=bad)
+        assert excinfo.value.status in (400, 404)
+    assert library.control()["frames"]["office"]["folders_enabled"] == ["Prints", "Collection"]
+
+
+def test_frame_interval_validated_and_nothing_written_on_refusal(tmp_path):
+    library = _make_library(tmp_path)
+    with pytest.raises(ArtError) as excinfo:
+        library.set_frame_settings("office", rotate_minutes=7)
+    assert excinfo.value.status == 400
+    with pytest.raises(ArtError):
+        library.set_frame_settings("office", rotate_minutes=True)
+    assert library.control()["frames"] == {}
+
+
+def test_frame_write_needs_something_to_write(tmp_path):
+    library = _make_library(tmp_path)
+    with pytest.raises(ArtError) as excinfo:
+        library.set_frame_settings("office")
+    assert excinfo.value.status == 400
+
+
+def test_set_folder_enabled_for_one_frame_only(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_folder_enabled("Prints", True)
+    assert library.set_folder_enabled("Prints", False, frame="office") is False
+    control = library.control()
+    assert control["frames"]["office"]["folders_enabled"] == ["Collection"]
+    assert "Prints" in control["settings"]["folders_enabled"]
+
+
+def test_index_folder_lists_frames_overrides_only_for_frames_with_entry(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_folder_enabled("Prints", True)
+    library.set_folder_enabled("Prints", False, frame="office")
+    index = library.scan(ensure_thumbnails=False)
+    assert _folder(index, "Prints")["frames"] == {"office": False}
+    assert _folder(index, "Collection")["frames"] == {"office": True}
+
+
+def test_index_folder_frames_is_empty_with_no_entries(tmp_path):
+    library = _make_library(tmp_path)
+    assert _folder(library.scan(ensure_thumbnails=False), "Collection")["frames"] == {}
+
+
+def test_new_ente_album_is_appended_to_existing_frame_entries_once(tmp_path):
+    library = _ente_library(tmp_path)
+    library.set_frame_settings("office", rotate_minutes=30)
+    _ente_album(tmp_path / "mirror", "alb1", "Album One", {"f1": (400, 200)})
+    library.scan()
+    control = library.control()
+    assert "ente-alb1" in control["settings"]["folders_enabled"]
+    assert control["frames"]["office"]["folders_enabled"] == ["Collection", "ente-alb1"]
+
+    # The owner switches it off for this frame; a rescan must not bring it back.
+    library.set_folder_enabled("ente-alb1", False, frame="office")
+    library.scan()
+    library.scan()
+    assert library.control()["frames"]["office"]["folders_enabled"] == ["Collection"]
+    assert "ente-alb1" in library.control()["settings"]["folders_enabled"]
+
+
+def test_frame_seeded_after_ente_seen_does_not_regain_a_shared_off_album(tmp_path):
+    library = _ente_library(tmp_path)
+    _ente_album(tmp_path / "mirror", "alb1", "Album One", {"f1": (400, 200)})
+    library.scan()
+    library.set_folder_enabled("ente-alb1", False)
+    library.set_frame_settings("office", rotate_minutes=30)
+    library.scan()
+    assert library.control()["frames"]["office"]["folders_enabled"] == ["Collection"]
+
+
+def test_rename_carries_frame_enabled_state(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_folder_enabled("Prints", True, frame="office")
+    library.rename_folder("Prints", "Posters")
+    entry = library.control()["frames"]["office"]
+    assert entry["folders_enabled"] == ["Collection", "Posters"]
+
+
+def test_delete_folder_prunes_frame_entries(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Prints").mkdir()
+    library.set_folder_enabled("Prints", True, frame="office")
+    library.delete_folder("Prints")
+    assert library.control()["frames"]["office"]["folders_enabled"] == ["Collection"]
+
+
+def test_state_without_frames_loads_and_bad_frames_are_dropped(tmp_path):
+    library = _make_library(tmp_path)
+    library.state.parent.mkdir(parents=True, exist_ok=True)
+    library.state.write_text(json.dumps({"settings": {"rotate_minutes": 120}}), encoding="utf-8")
+    assert library.control()["frames"] == {}
+    library.state.write_text(
+        json.dumps(
+            {
+                "frames": {
+                    "good": {"rotate_minutes": 30, "folders_enabled": ["Collection", 5]},
+                    "BAD ID": {"rotate_minutes": 30, "folders_enabled": []},
+                    "badint": {"rotate_minutes": 7, "folders_enabled": []},
+                    "nolist": {"rotate_minutes": 30},
+                    "notdict": 5,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert library.control()["frames"] == {
+        "good": {"rotate_minutes": 30, "folders_enabled": ["Collection"]}
+    }
+    library.state.write_text(json.dumps({"frames": [1]}), encoding="utf-8")
+    assert library.control()["frames"] == {}
+
+
+def test_frame_write_is_atomic_state_file(tmp_path):
+    library = _make_library(tmp_path)
+    library.set_frame_settings("office", rotate_minutes=30)
+    stored = json.loads(library.state.read_text(encoding="utf-8"))
+    assert stored["frames"]["office"]["rotate_minutes"] == 30
+    assert not list(library.state.parent.glob("*.tmp*"))
+
+
+def test_seeding_drops_folders_that_no_longer_exist(tmp_path):
+    library = _make_library(tmp_path)
+    (library.root / "Old").mkdir()
+    library.set_folder_enabled("Old", True)
+    (library.root / "Old").rmdir()  # removed over SMB; shared still lists it
+    entry = library.set_frame_settings("office", rotate_minutes=30)
+    assert entry["folders_enabled"] == ["Collection"]
+    # A client can post the stored list straight back.
+    library.set_frame_settings("office", folders_enabled=entry["folders_enabled"])
