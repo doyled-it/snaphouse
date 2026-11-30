@@ -729,7 +729,7 @@ function renderHomeStrip() {
       garageVisible: visible.garage,
       litter: state.litter,
       litterVisible: visible.litter,
-      formatTime: clockText,
+      formatTime: litterClock,
       now: Date.now(),
     }),
   );
@@ -5020,11 +5020,16 @@ const litterCard = createLitterCard({
     const response = await fetch(url, init);
     return { status: response.status, body: safeJsonParse(await response.text()) };
   },
-  formatTime: clockText,
+  formatTime: litterClock,
   now: () => Date.now(),
   setInterval: (fn, ms) => setInterval(fn, ms),
   clearInterval: (id) => clearInterval(id),
 });
+
+// The litter times read as a 24-hour clock ("13:58"), whatever the phone's locale.
+function litterClock(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
 
 let litterTicks = 0;
 

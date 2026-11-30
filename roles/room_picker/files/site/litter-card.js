@@ -263,6 +263,9 @@ export function createLitterCard(deps) {
     const ready = v.mode === "ready";
     q.signedOut.hidden = ready;
     for (const node of [q.head, q.gauges, q.note]) node.hidden = !ready;
+    if (!ready) {
+      for (const node of [q.facts, q.buttons, q.confirm, q.sent, q.error]) node.hidden = true;
+    }
     q.controls.hidden = !ready;
     q.catsPanel.hidden = !ready;
     q.recentPanel.hidden = !ready;

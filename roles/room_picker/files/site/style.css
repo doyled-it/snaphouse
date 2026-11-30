@@ -3330,6 +3330,7 @@ a.row-title {
 
 .lt-facts {
   margin-top: 10px;
+  word-spacing: 0.08em;
 }
 
 .lt-row {
@@ -3348,11 +3349,6 @@ a.row-title {
 .lt-seg .chip {
   min-height: 44px;
   min-width: 56px;
-}
-
-.lt-unit {
-  color: var(--ink-2);
-  font-size: 0.85rem;
 }
 
 .lt-ghost {
@@ -3447,8 +3443,8 @@ a.row-title {
   text-decoration: none;
 }
 
-#lt-panel[data-state="offline"] .lt-bar i {
-  opacity: 0.6;
+.lt-screen [hidden] {
+  display: none !important;
 }
 
 /* Settings: the litter box sign-in. */
