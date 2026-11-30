@@ -357,8 +357,10 @@ three `/api/homebody/litter/` endpoints, error codes, origin rules) is in `docs/
 and `tests/js/fixtures/homebody-litter.json` is a byte copy of homebody's sample that
 `tests/js/litter-fixture.test.js` pins. The module is off until the hub's local config enables it, and
 the `litter` key is then `null`. Sign-in and sign-out work from the house only (a tunnel request gets
-403). No routing change was needed: `/api/homebody/` is a prefix match. UI copy never says Whisker,
-Litter-Robot, homebody or API.
+403). No routing change was needed: `/api/homebody/` is a prefix match. UI copy never says Litter-Robot,
+homebody or API. Whisker may appear only in homebody's error sentences, which the page shows as written
+("Whisker did not accept that sign-in" and the like), and in the Settings sign-in section, where the owner
+needs to know it is the Whisker account.
 
 ## The Bluetooth name is published as a static file
 

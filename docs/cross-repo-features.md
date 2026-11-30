@@ -718,7 +718,7 @@ repo's `garage-model.test.js` and `site-assets.test.js` read the copy.
 *Litter box (the `litter` key).* `homebody.json` carries one more key, `litter`, which is `null` when the
 module is off (the page then hides the litter card). The module is off until the hub's local config enables
 it. `status.version` stays 1. Every key is always present, null when unknown; timestamps are UTC whole
-seconds (`...Z`). The robot's serial and name are never published. The shape is the sample fixture below:
+seconds (`...Z`). The robot's serial and name are never published. The shape is the sample fixture below (the JSON here is abridged from it):
 
 ```json
 "litter": {
@@ -751,8 +751,9 @@ seconds (`...Z`). The robot's serial and name are never published. The shape is 
 - `robot.state` is one of `ready`, `cleaning`, `cat_detected`, `drawer_full`, `paused`, `fault`, `offline`,
   `unknown`; `state_text` is the sentence to show. `drawer_percent` and `litter_percent` are 0 to 100.
   `cycles_today` counts completed cycles since midnight in the robot's timezone. `last_clean` is UTC or null.
-- `wait_minutes`, `night_light` (`mode` is `on`, `off` or `auto`; `brightness` 0 to 100) and `volume` (0 to 100)
-  are null when the robot's settings block is missing from what Whisker sent (an offline robot).
+- `wait_minutes` and `volume` (0 to 100) are null as a whole, and `night_light.mode` (`on`, `off` or `auto`)
+  and `night_light.brightness` (0 to 100) are null individually, when the robot's settings block is missing from
+  what Whisker sent (an offline robot). `night_light` itself is always an object.
 - `sleep` is `{on, start, end, varies, toggle_ok}`. `start` and `end` are the shared window of the enabled days
   as local 24-hour `HH:MM`. They are null when sleep is off for every day, when the enabled days do not share one
   window (`varies` is then true), and when there is no schedule at all (`on` is then null too). `toggle_ok` is
@@ -761,7 +762,7 @@ seconds (`...Z`). The robot's serial and name are never published. The shape is 
 - `cats[].weight_lb` is the latest reading in pounds (null with none); `weights` are the readings, oldest first
   (up to 50), as `{at, lb}`; `last_visit` is UTC or null. A profile weight is never shown as a reading.
 - `recent` holds the last 10 events, newest first: `event` is `clean`, `visit`, `interrupted` or `other`,
-  `label` is the word to show, and `cat` is a `cats[].id` for a visit and null otherwise.
+  `label` is the word to show, and `cat` is the Whisker pet id of the visit (usually a `cats[].id`, but the pet list may lack it) and null otherwise.
 
 *Litter endpoints.* All POST, JSON bodies, 64 KB body cap (nginx and homebody), `X-Snaphouse: 1` required, served
 by the same loopback API as the garage. Each call has a 25 s cap in homebody; nginx's default
@@ -791,13 +792,15 @@ Values are validated exactly: a bool is never accepted where an integer is wante
 | Status | Meaning |
 |---|---|
 | 200 | done (a command answers the status document) |
-| 400 | invalid action or value |
+| 400 | invalid action or value; a sign-in with a missing or over-long email or password ("Enter the Whisker email and password.") |
 | 401 | sign-in refused ("Whisker did not accept that sign-in"), or the stored sign-in lapsed (the page offers sign-in again) |
 | 403 | missing guard header; sign-in or sign-out from the tunnel; a tunnel command without the Access email header |
-| 409 | signed out, the box is offline, or `sleep_mode` while sleep differs by day ("Sleep mode differs by day ...") |
+| 404, 405 | unknown litter path; a method other than POST |
+| 409 | signed out; the box is offline (also while `link.ok` is false or `robot` is null); `sleep_mode` while sleep differs by day ("Sleep mode differs by day ...") or when the robot has no schedule to switch |
 | 413 | body over 64 KB ("The request is too large.") |
 | 429 | over 5 sign-in attempts in 10 minutes, or over 10 commands a minute (all origins) |
-| 502 | Whisker refused the command |
+| 500 | the hub could not keep the sign-in (the token file could not be saved) ("The hub could not keep the sign-in.") |
+| 502 | Whisker refused the command, or could not be reached ("Whisker could not be reached.") |
 | 504 | Whisker did not confirm in time; the control stays pending until the next poll settles it |
 
 *Litter origin rules.* The origin is the same `X-Snaphouse-Origin` value described above; the existing
