@@ -111,14 +111,17 @@ export function createLitterCard(deps) {
   let busy = false;
   let poll = null;
   let refused = false;
-  let notice = "";
+  // What the owner asked for and has not been sent yet, per key. A write sends exactly
+  // these, so a key already sent (and 504'd, refused or accepted) is never sent twice
+  // just because the queue's merged object still carries it.
+  const intent = new Map();
+  let pendingShown = false; // the 504 sentence is on screen under Robot settings
 
   const queue = createAutosave({
     write: writeSettings,
     onState: (next) => {
       if (next === "saved" && refused) {
         refused = false;
-        queue.seed(settingsFromDoc(deps.getDoc()));
         showStatus("idle");
         return;
       }
@@ -155,6 +158,10 @@ export function createLitterCard(deps) {
     const base = settingsFromDoc(current);
     for (const [key, entry] of local) {
       if (entry.until <= now || base[key] === entry.value) local.delete(key);
+    }
+    if (pendingShown && ![...local.values()].some((entry) => entry.pend)) {
+      pendingShown = false;
+      show(q.controlsError, "");
     }
     return overlay(current, local);
   }
@@ -389,13 +396,10 @@ export function createLitterCard(deps) {
     const outcome = await sendCommand(action);
     busy = false;
     if (outcome.kind === "applied") {
-      notice = "Sent. Waiting for the litter box.";
-      startPoll(notice);
+      startPoll("Sent. Waiting for the litter box.");
     } else if (outcome.kind === "pending") {
-      notice = outcome.text;
       startPoll(outcome.text);
     } else {
-      notice = outcome.text;
       show(q.error, outcome.text);
     }
     render();
@@ -409,6 +413,7 @@ export function createLitterCard(deps) {
   function ask(action) {
     if (busy) return;
     show(q.error, "");
+    show(q.sent, "");
     pending = { action };
     q.confirmText.textContent = CONFIRMS[action].text;
     q.confirmGo.textContent = CONFIRMS[action].go;
@@ -418,24 +423,30 @@ export function createLitterCard(deps) {
 
   // ---- Robot settings: send on change through one autosave queue ------------ //
 
-  async function writeSettings(obj) {
-    for (const body of changedCommands(written, obj)) {
+  async function writeSettings() {
+    // Send exactly what was asked since the last write, once each, in a fixed order.
+    const batch = new Map(intent);
+    const commands = changedCommands(written, Object.fromEntries(batch));
+    for (const key of batch.keys()) {
+      if (intent.get(key) === batch.get(key)) intent.delete(key);
+    }
+    for (const [index, body] of commands.entries()) {
       const key = body.action;
       const outcome = await sendCommand(key, body.value);
-      if (outcome.kind === "applied") {
+      if (outcome.kind === "applied" || outcome.kind === "pending") {
+        const pend = outcome.kind === "pending";
         written = { ...written, [key]: body.value };
-        local.set(key, { value: body.value, until: deps.now() + afterCommand.forMs });
-        show(q.controlsError, "");
+        local.set(key, { value: body.value, until: deps.now() + afterCommand.forMs, pend });
+        if (pend) {
+          pendingShown = true;
+          show(q.controlsError, outcome.text);
+        }
         continue;
       }
-      if (outcome.kind === "pending") {
-        local.set(key, { value: body.value, until: deps.now() + afterCommand.forMs });
-        show(q.controlsError, outcome.text);
-        startPoll("");
-        continue;
-      }
-      // A refusal puts the control back to what the hub holds and says why.
-      for (const k of Object.keys(obj)) local.delete(k);
+      // A refusal puts this control, and the ones this write never got to send, back to
+      // what the hub holds and says why. Other held changes stay as they are.
+      for (const dropped of commands.slice(index)) local.delete(dropped.action);
+      pendingShown = false;
       refused = true;
       show(q.controlsError, outcome.text);
       render();
@@ -447,8 +458,12 @@ export function createLitterCard(deps) {
   function edit(patch, options) {
     for (const [key, value] of Object.entries(patch)) {
       local.set(key, { value, until: Infinity });
+      intent.set(key, value);
     }
+    pendingShown = false;
     show(q.controlsError, "");
+    show(q.error, "");
+    show(q.sent, "");
     render();
     queue.edit(patch, options);
   }
@@ -553,7 +568,9 @@ export function createLitterCard(deps) {
     edit,
     flush: () => queue.flush(),
     busy: () => busy,
-    notice: () => (q.error.hidden ? "" : q.error.textContent) || (q.sent.hidden ? "" : q.sent.textContent) || notice,
+    // What is on screen about the last command, and about the last settings change.
+    notice: () => (q.error.hidden ? "" : q.error.textContent) || (q.sent.hidden ? "" : q.sent.textContent),
+    settingsNotice: () => (q.controlsError.hidden ? "" : q.controlsError.textContent),
     startPoll,
   };
 }
