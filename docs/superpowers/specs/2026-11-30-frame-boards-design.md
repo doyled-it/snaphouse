@@ -131,17 +131,17 @@ current display values for every block type in use, each with `as_of` and `stale
 | Garage | `homebody.json` garage | on change |
 | Litter | `homebody.json` litter | on change |
 | Calendar | ICS links on the hub, merged | every 5 min |
-| Printer | posted by the Mac | about every 2 min |
+| Printer | read-only Bambu reader on the hub (amendment 9) | on report, republished on change |
 | Claude | posted by the Mac | about every 2 min |
 
 - **Calendar:** the hub fetches each ICS link, expands recurring events for today and tomorrow, and
   publishes the next few events (start, end, title, all-day flag, which calendar). Titles are kept
   as text for the frame; nothing is logged. Times in the house time zone.
-- **Mac feed (Proposed):** a small launchd job on the Mac mini reads gantry's API with a read-only
-  gantry token and posts `{printers: [...], claude: {...}}` to the hub at
+- **Mac feed (Proposed, amended by item 9):** a small launchd job on the Mac mini reads gantry's API with a read-only
+  gantry token and posts `{claude: {...}}` (the printer moved to the hub, item 9) to the hub at
   `POST /api/boards/feed`, authenticated by a shared secret, home origin only. No inbound port on
-  the Mac. If posts stop, the printer and Claude blocks go stale, nothing else.
-  - Printer: state (idle, printing, paused, failed, finished), percent, time left, job name.
+  the Mac. If posts stop, the Claude block goes stale, nothing else.
+  - Printer (superseded by item 9, now read on the hub): state (idle, printing, paused, failed, finished), percent, time left, job name.
   - Claude: 5-hour and weekly percent used, each reset time.
   - **Builder's call:** whether the job lives in this repo (like the star-song Mac command) or in
     gantry; it must not change gantry's behavior. Check which gantry actions expose the data.
@@ -192,8 +192,11 @@ current display values for every block type in use, each with `as_of` and `stale
 - `board-data.json` and calendar settings refused from the tunnel; the feed endpoint refuses the
   tunnel and checks the secret in constant time; feed bodies are size-capped and schema-checked.
 - Event titles and job names never logged on the hub or the frames.
-- The gantry token used by the Mac job is read-only (a gantry agent token with no write scope, or
-  the narrowest gantry offers; the builder reports what is available).
+- The gantry token used by the Mac job is read-only: an addon token with scope `usage:read` only
+  (gantry `usage.limits`); `printer:read` is not needed (item 9).
+- The Bambu LAN access code and serial are secrets: hub only, 0600, never logged, never in the repo,
+  entered by the owner through a hidden-prompt launcher. The hub only subscribes to the printer's
+  report topic and never publishes a command.
 
 ## Owner hands-on steps
 
@@ -228,6 +231,15 @@ Level 1's calls (marked so the owner can check them at approval):
    the frame.
 8. **Plan order:** the plan may cover every PR, but page and screen code start only after gate U;
    the per-frame gallery hub and frame parts may start first.
+
+9. **Printer source (Owner, 2026-11-30, amends the design).** The printer is a Bambu Lab and the
+   block is live from day one: state, percent, time left, and the print-failed urgent event.
+   Gantry has no live printer state (its jobs are slice jobs, `prints.list` is history), so the
+   printer is read on the HUB by a read-only Bambu reader (the printer is on the LAN; no Mac
+   involvement for printer data). The Mac feed carries Claude usage only. Subscribe only, never
+   publish. The printer host rule goes in snaphouse AGENTS.md outbound (LAN, named only in local
+   config). The access path (local MQTT or other) is settled in the H3 research below the owner's
+   approval; the printer is not touched by the build.
 
 **LAN access (Owner, 2026-11-30):** home Wi-Fi access to `board-data.json` is fine, the same rule as
 `homebody.json`; only the tunnel is refused. No per-frame key.
