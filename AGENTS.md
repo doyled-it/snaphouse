@@ -45,6 +45,9 @@ the last-good commit if the apply or verify fails.
   (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`);
   the hub also reaches the garage door board on the LAN (TCP 6053) and
   the ntfy server (named only in local config);
+  homebody's litter module also reaches Whisker for the litter box account:
+  `ub.prod.iothings.site`, `pet-profile.iothings.site` and Cognito's sign-in endpoint
+  `cognito-idp.us-east-1.amazonaws.com`;
   plus nightstand's list on the `nightstand` host). Lookup requests carry only
   track, show, book, artist, or typed place names and a User-Agent naming the
   public repo.
@@ -345,6 +348,17 @@ failed request shows the hub's own error sentence (`errorLine`); a timeout alway
 seen yet. Check the card before trying again." After a command the page polls every 2 s for up to 15 s. Whatever starts a movement (this page, another phone or the wall button), the page also reads the document every 1 s while the door is opening or closing, for at most 30 s per movement (`movementPoll`), so the percentage follows the door; homebody publishes position steps at most once a second.
 Both POSTs carry `X-Snaphouse: 1`. UI copy never says ESPHome, board, ntfy, API or homebody.
 The wall panel is the one exception to the hub-decided confirm: its button is always two taps (see Panel layout), and its second tap sends the command straight away.
+
+## Litter box
+
+The litter box (a Whisker Litter-Robot 5) is homebody's litter module; the page half (card, tile,
+Settings sign-in) is coming in a later PR. The contract (the `litter` key of `/homebody.json`, the
+three `/api/homebody/litter/` endpoints, error codes, origin rules) is in `docs/cross-repo-features.md`,
+and `tests/js/fixtures/homebody-litter.json` is a byte copy of homebody's sample that
+`tests/js/litter-fixture.test.js` pins. The module is off until the hub's local config enables it, and
+the `litter` key is then `null`. Sign-in and sign-out work from the house only (a tunnel request gets
+403). No routing change was needed: `/api/homebody/` is a prefix match. UI copy never says Whisker,
+Litter-Robot, homebody or API.
 
 ## The Bluetooth name is published as a static file
 

@@ -15,6 +15,9 @@
 #                     X-Snaphouse-Origin (home or tunnel, from homebody-origin.conf)
 #                     always overwrites any value the client sent; the Cloudflare
 #                     Access headers pass through untouched.
+#                     The litter paths (/api/homebody/litter/sign-in, /sign-out, /command)
+#                     are under this prefix too; homebody caps each call at 25 s, inside
+#                     nginx's default 60 s proxy_read_timeout.
 location = /homebody.json {
     root {{ homebody_bootstrap_status_dir }};
     default_type application/json;
