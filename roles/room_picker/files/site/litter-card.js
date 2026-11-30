@@ -248,10 +248,13 @@ export function createLitterCard(deps) {
     }
   }
 
+  // A range follows the document unless a finger is dragging it right now.
+  const dragging = new Set();
+
   function setRange(input, label, value, disabled) {
-    if (doc.activeElement !== input) input.value = value === null ? "0" : String(value);
+    if (!dragging.has(input)) input.value = value === null ? "0" : String(value);
     input.disabled = disabled || value === null;
-    label.textContent = value === null ? "n/a" : `${doc.activeElement === input ? input.value : value}%`;
+    label.textContent = value === null ? "n/a" : `${dragging.has(input) ? input.value : value}%`;
   }
 
   function render() {
@@ -528,8 +531,13 @@ export function createLitterCard(deps) {
       edit({ sleep_mode: q.sleep.getAttribute("aria-checked") !== "true" }, { delayMs: 0 });
     });
     for (const [input, key] of [[q.bright, "night_light_brightness"], [q.volume, "volume"]]) {
+      input.addEventListener("pointerdown", () => dragging.add(input));
+      for (const type of ["pointerup", "pointercancel"]) input.addEventListener(type, () => dragging.delete(input));
       input.addEventListener("input", () => edit({ [key]: Number(input.value) }));
-      input.addEventListener("change", () => queue.flush());
+      input.addEventListener("change", () => {
+        dragging.delete(input);
+        queue.flush();
+      });
     }
     q.form.addEventListener("submit", onSignIn);
     q.signout.addEventListener("click", onSignOut);
