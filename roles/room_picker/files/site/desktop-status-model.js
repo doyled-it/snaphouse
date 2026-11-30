@@ -8,6 +8,7 @@
 
 import { peopleLines, staleness, thermostatView } from "./climate-model.js";
 import { garageView } from "./garage-model.js";
+import { litterView } from "./litter-model.js";
 
 function peopleChip(doc, now) {
   const lines = peopleLines(doc, now);
@@ -74,9 +75,32 @@ function garageChip(doc, now) {
   return { text, state };
 }
 
+// The litter box: calm while it is fine, yellow for a full drawer (or any state that
+// wants a look), red when it cannot be reached. Absent when signed out or with no
+// robot, since there is nothing to say yet.
+function litterChip(doc, now, formatTime) {
+  const view = litterView(doc, now, formatTime);
+  if (view.mode !== "ready") {
+    return null;
+  }
+  if (!view.online) {
+    const seen = view.lastSeen.charAt(0).toLowerCase() + view.lastSeen.slice(1);
+    return { text: `Litter offline, ${seen}`, state: "alert" };
+  }
+  let text = `Litter ${view.word.toLowerCase()}`;
+  if (view.drawer.pct !== null) {
+    text += `, drawer ${view.drawer.pct}%`;
+  }
+  const visits = doc.cats.map((cat) => cat.lastVisitMs).filter((ms) => ms !== null);
+  if (visits.length > 0) {
+    text += `, visit ${formatTime(Math.max(...visits))}`;
+  }
+  return { text, state: view.tone === "warn" || view.drawer.warn ? "warn" : "calm" };
+}
+
 // `climate` and `garage` are the parsed documents (or null). A chip is absent when
 // its module is unavailable (the signals that hide its tab) or its document is.
-export function statusChips({ climate, garage, climateVisible, garageVisible, now }) {
+export function statusChips({ climate, garage, litter = null, climateVisible, garageVisible, litterVisible = false, formatTime = String, now }) {
   const chips = [];
   if (climate && climateVisible) {
     const people = peopleChip(climate, now);
@@ -87,6 +111,12 @@ export function statusChips({ climate, garage, climateVisible, garageVisible, no
   }
   if (garage && garageVisible) {
     chips.push({ id: "garage", target: "#garage", ...garageChip(garage, now) });
+  }
+  if (litter && litterVisible) {
+    const chip = litterChip(litter, now, formatTime);
+    if (chip) {
+      chips.push({ id: "litter", target: "#litter", ...chip });
+    }
   }
   return chips;
 }

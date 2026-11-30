@@ -8,12 +8,13 @@ export const TAB_LABELS = {
   gallery: "Gallery",
   climate: "Climate",
   garage: "Garage",
+  litter: "Litter",
   settings: "Settings",
 };
 
-const TAB_ORDER = ["listen", "frame", "gallery", "climate", "garage", "settings"];
+const TAB_ORDER = ["listen", "frame", "gallery", "climate", "garage", "litter", "settings"];
 
-// visible: { frame: boolean, climate: boolean, garage: boolean }. Listen, Gallery and Settings
+// visible: { frame, climate, garage, litter: boolean }. Listen, Gallery and Settings
 // are always present.
 function isVisible(screen, visible) {
   if (screen === "frame") {
@@ -24,6 +25,9 @@ function isVisible(screen, visible) {
   }
   if (screen === "garage") {
     return Boolean(visible && visible.garage);
+  }
+  if (screen === "litter") {
+    return Boolean(visible && visible.litter);
   }
   return true;
 }
@@ -86,4 +90,16 @@ export function garageTabVisible(garage, probed) {
     return true;
   }
   return Boolean(garage);
+}
+
+// Whether the Litter tab shows: the hub's homebody.json carries a usable litter
+// block (null or missing means the litter module is off). A signed-out block still
+// shows the tab, with its "Sign in under Settings" line. Until the first read
+// finishes the answer is yes, so a deep link to #litter is not rewritten while it
+// loads.
+export function litterTabVisible(litter, probed) {
+  if (!probed) {
+    return true;
+  }
+  return Boolean(litter);
 }

@@ -133,3 +133,49 @@ test("chip copy never names the machinery and has no dashes", () => {
     assert.doesNotMatch(c.text, /homebody|matter|api|esphome|board|hub|[\u2013\u2014]/iu);
   }
 });
+
+// ---- Litter chip -------------------------------------------------------------
+
+import { parseLitterText } from "../../roles/room_picker/files/site/litter-model.js";
+
+const LITTER_NOW = Date.parse("2026-11-25T21:20:00Z");
+const fmt = (ms) => new Date(ms).toISOString().slice(11, 16);
+
+function litter(over = {}) {
+  const l = JSON.parse(readFileSync(new URL("./fixtures/homebody-litter.json", import.meta.url), "utf8"));
+  Object.assign(l.robot, over.robot || {});
+  Object.assign(l.link, over.link || {});
+  if ("signed_in" in over) l.signed_in = over.signed_in;
+  return parseLitterText(JSON.stringify({ litter: l }));
+}
+
+const litterChips = (doc, over = {}) =>
+  statusChips({ climate: null, garage: null, litter: doc, litterVisible: true, formatTime: fmt, now: LITTER_NOW, ...over });
+
+test("a ready litter box is one calm chip to #litter with the drawer and the last visit", () => {
+  const [chip] = litterChips(litter());
+  assert.equal(chip.id, "litter");
+  assert.equal(chip.target, "#litter");
+  assert.equal(chip.text, "Litter ready, drawer 72%, visit 20:22");
+  assert.equal(chip.state, "calm");
+});
+
+test("a full drawer is yellow, offline is red", () => {
+  const full = litterChips(litter({ robot: { state: "drawer_full", state_text: "Drawer full", drawer_full: true, drawer_percent: 100 } }))[0];
+  assert.equal(full.state, "warn");
+  assert.equal(full.text, "Litter drawer full, drawer 100%, visit 20:22");
+  const off = litterChips(litter({ link: { ok: false } }))[0];
+  assert.equal(off.state, "alert");
+  assert.equal(off.text, "Litter offline, last seen 7 min ago");
+});
+
+test("no litter chip when signed out, hidden, or without a document", () => {
+  assert.deepEqual(litterChips(litter({ signed_in: false })), []);
+  assert.deepEqual(litterChips(litter(), { litterVisible: false }), []);
+  assert.deepEqual(litterChips(null), []);
+});
+
+test("the litter chip follows the garage chip", () => {
+  const list = statusChips({ climate: null, garage: garage(), litter: litter(), garageVisible: true, litterVisible: true, formatTime: fmt, now: NOW });
+  assert.deepEqual(list.map((c) => c.id), ["garage", "litter"]);
+});

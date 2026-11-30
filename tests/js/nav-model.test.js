@@ -31,7 +31,7 @@ test("visible tabs in bar order", () => {
   assert.deepEqual(visibleTabs({ frame: true, climate: true }), ["listen", "frame", "gallery", "climate", "settings"]);
 });
 test("every tab has a label", () => {
-  assert.deepEqual(TAB_LABELS, { listen: "Listen", frame: "Frame", gallery: "Gallery", climate: "Climate", garage: "Garage", settings: "Settings" });
+  assert.deepEqual(TAB_LABELS, { listen: "Listen", frame: "Frame", gallery: "Gallery", climate: "Climate", garage: "Garage", litter: "Litter", settings: "Settings" });
 });
 test("climate resolves to itself once it is visible", () => {
   assert.deepEqual(resolveScreen("#climate", { frame: false, climate: true }), { screen: "climate", hash: "#climate" });
@@ -61,7 +61,7 @@ test("#gallery/<id> keeps the piece, and #art/<id> aliases to it", () => {
   assert.deepEqual(resolveScreen("#gallery/", none), { screen: "gallery", hash: "#gallery" });
 });
 
-import { climateTabVisible, garageTabVisible } from "../../roles/room_picker/files/site/nav-model.js";
+import { climateTabVisible, garageTabVisible, litterTabVisible } from "../../roles/room_picker/files/site/nav-model.js";
 
 test("climate tab shows until the first read finishes", () => {
   assert.equal(climateTabVisible(null, false), true);
@@ -78,6 +78,19 @@ test("six tabs in bar order when everything is visible", () => {
   assert.deepEqual(visibleTabs({ frame: true, climate: true, garage: true }), [
     "listen", "frame", "gallery", "climate", "garage", "settings",
   ]);
+  assert.deepEqual(visibleTabs({ frame: true, climate: true, garage: true, litter: true }), [
+    "listen", "frame", "gallery", "climate", "garage", "litter", "settings",
+  ]);
+});
+test("litter is hidden unless visible.litter is true, and falls back to listen", () => {
+  assert.equal(visibleTabs({ litter: false }).includes("litter"), false);
+  assert.deepEqual(resolveScreen("#litter", none), { screen: "listen", hash: "#listen" });
+  assert.deepEqual(resolveScreen("#litter", { litter: true }), { screen: "litter", hash: "#litter" });
+});
+test("litter tab shows until the first read, then follows the litter block", () => {
+  assert.equal(litterTabVisible(null, false), true);
+  assert.equal(litterTabVisible({ signedIn: false }, true), true);
+  assert.equal(litterTabVisible(null, true), false);
 });
 test("garage is hidden unless visible.garage is true", () => {
   assert.deepEqual(visibleTabs({ frame: false, climate: true }), ["listen", "gallery", "climate", "settings"]);

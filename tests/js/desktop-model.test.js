@@ -7,6 +7,7 @@ import {
   everythingOffHidden,
   climatePollShown,
   garagePollShown,
+  litterPollShown,
 } from "../../roles/room_picker/files/site/desktop-model.js";
 
 test("the breakpoint is 1100 px and the query says so", () => {
@@ -22,7 +23,7 @@ test("desktop needs a wide window and not the panel", () => {
 });
 
 test("Everything off shows on every screen at desktop width", () => {
-  for (const screen of ["listen", "frame", "gallery", "climate", "garage", "settings"]) {
+  for (const screen of ["listen", "frame", "gallery", "climate", "garage", "litter", "settings"]) {
     assert.equal(everythingOffHidden(screen, true), false, screen);
   }
 });
@@ -65,4 +66,11 @@ test("heroTransport: buttons only for a Bluetooth track with a player; AirPlay s
 test("heroTransport: the phone keeps today's rule (buttons for any Bluetooth track, never the AirPlay line)", () => {
   assert.deepEqual(heroTransport({ source: "bluetooth", title: "T", controllable: false }, false), { buttons: true, airplay: false });
   assert.deepEqual(heroTransport({ source: "airplay", title: "T" }, false), { buttons: false, airplay: false });
+});
+
+test("litter polls at the shown rate on its tab, and on Listen at desktop width", () => {
+  assert.equal(litterPollShown("litter", false), true);
+  assert.equal(litterPollShown("listen", true), true);
+  assert.equal(litterPollShown("listen", false), false);
+  assert.equal(litterPollShown("garage", true), false);
 });

@@ -19,7 +19,7 @@ import {
   BACK_HASH,
 } from "../../roles/room_picker/files/site/panel-model.js";
 
-const ALL = { frame: true, climate: true, garage: true };
+const ALL = { frame: true, climate: true, garage: true, litter: true };
 
 test("resolvePanelScreen keeps the panel screens and deep links", () => {
   assert.deepEqual(resolvePanelScreen("#listen", ALL), { screen: "listen", hash: "#listen" });
@@ -41,10 +41,11 @@ test("resolvePanelScreen falls back to Listen for hidden or unknown hashes", () 
   assert.deepEqual(resolvePanelScreen(undefined, ALL), { screen: "listen", hash: "#listen" });
 });
 
-test("railItems lists Music, Climate, Garage, More and hides what is not configured", () => {
-  assert.deepEqual(railItems(ALL).map((i) => i.label), ["Music", "Climate", "Garage", "More"]);
-  assert.deepEqual(railItems(ALL).map((i) => i.screen), ["listen", "climate", "garage", "more"]);
-  assert.deepEqual(railItems({ frame: true, climate: false, garage: false }).map((i) => i.label), ["Music", "More"]);
+test("railItems lists Music, Climate, Garage, Litter, More and hides what is not configured", () => {
+  assert.deepEqual(railItems(ALL).map((i) => i.label), ["Music", "Climate", "Garage", "Litter", "More"]);
+  assert.deepEqual(railItems(ALL).map((i) => i.screen), ["listen", "climate", "garage", "litter", "more"]);
+  assert.deepEqual(railItems({ frame: true, climate: false, garage: false, litter: false }).map((i) => i.label), ["Music", "More"]);
+  assert.deepEqual(railItems({ garage: true }).map((i) => i.screen), ["listen", "garage", "more"]);
 });
 
 test("railActive maps More's sub-screens to More", () => {
@@ -306,4 +307,15 @@ test("screenFade: a change of screen fades for 150 ms and names the one leaving"
 test("screenFade: the first screen and a repeat render do not fade", () => {
   assert.deepEqual(screenFade(null, "listen"), { fade: false, leaving: null });
   assert.deepEqual(screenFade("listen", "listen"), { fade: false, leaving: null });
+});
+
+test("Litter and its robot settings screen are routed, hidden with the module, and keep Litter lit", () => {
+  assert.deepEqual(resolvePanelScreen("#litter", ALL), { screen: "litter", hash: "#litter" });
+  assert.deepEqual(resolvePanelScreen("#litter-settings", ALL), { screen: "litter-settings", hash: "#litter-settings" });
+  assert.deepEqual(resolvePanelScreen("#litter", { ...ALL, litter: false }), { screen: "listen", hash: "#listen" });
+  assert.deepEqual(resolvePanelScreen("#litter-settings", { ...ALL, litter: false }), { screen: "listen", hash: "#listen" });
+  assert.equal(railActive("litter"), "litter");
+  assert.equal(railActive("litter-settings"), "litter");
+  assert.equal(isSubScreen("litter-settings"), false);
+  assert.equal(stripBack("litter-settings"), false);
 });
