@@ -627,6 +627,22 @@
     grid-row: 3;
   }
 
+  /* Litter: the robot and its settings left, cats and Recent right. */
+  html:not([data-panel]) #screen-litter {
+    max-width: none;
+    margin-inline: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: start;
+  }
+
+  /* Settings: the litter box sign-in under the phones lists, in the right column. */
+  html:not([data-panel]) #litter-signin {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
   /* Frame: the mirror and its controls left, history and settings right. */
   html:not([data-panel]) #screen-frame {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

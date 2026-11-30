@@ -98,8 +98,10 @@ import {
 import { createAutosave, changedKeys, saveStatus } from "./autosave-queue.js";
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
-import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop } from "./desktop-model.js";
-import { climateTabVisible, frameTabVisible, garageTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
+import { climateTabVisible, frameTabVisible, garageTabVisible, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { createLitterCard } from "./litter-card.js";
+import { parseLitterText, pollMs as litterPollMs } from "./litter-model.js";
 import {
   afterCommandPoll,
   checkSetting as checkGarageSetting,
@@ -214,6 +216,10 @@ const CLIMATE_IDLE_EVERY = 4;
 // once a minute from the other tabs (garage-model.js pollMs).
 const GARAGE_MS = 5000;
 const GARAGE_IDLE_EVERY = garagePollMs(false) / GARAGE_MS;
+// The litter block of the same document: every 15 s while the Litter tab shows,
+// once a minute from the other tabs (litter-model.js pollMs).
+const LITTER_MS = 15000;
+const LITTER_IDLE_EVERY = litterPollMs(false) / LITTER_MS;
 
 // Shown on the connection line when a status reply will not parse. The page
 // keeps its last good render and says so quietly rather than breaking.
@@ -230,6 +236,7 @@ const els = {
     gallery: document.getElementById("screen-gallery"),
     climate: document.getElementById("screen-climate"),
     garage: document.getElementById("screen-garage"),
+    litter: document.getElementById("screen-litter"),
     settings: document.getElementById("screen-settings"),
   },
 
@@ -417,6 +424,10 @@ const state = {
   // first read has finished, which the Garage tab's visibility waits on.
   garage: null,
   garageProbed: false,
+  // The parsed litter block (null: module off or unreadable) and whether the first
+  // read has finished, which the Litter tab's visibility waits on.
+  litter: null,
+  litterProbed: false,
   // The last classified machines (health-model.js), for the panel's House health.
   health: { troubled: [], notSetUp: [], rows: [] },
   config: { rooms: [] },
@@ -538,6 +549,7 @@ async function start() {
   wireDevices();
   wireClimate();
   wireGarage();
+  litterCard.wire();
   renderDevices();
   resolveSelectedFrame();
   applyHash();
@@ -545,6 +557,7 @@ async function start() {
   refreshHealth();
   refreshClimate();
   refreshGarage();
+  refreshLitter();
   // Read the frame-control document first (it sets the legacy flag and the frame
   // list), then fetch the mirror and history with the right per-frame URLs. The
   // control load kicks its own frame/art refresh when the context first resolves,
@@ -577,6 +590,7 @@ async function start() {
   timers.add(devicesTick, DEVICES_MS);
   timers.add(climateTick, CLIMATE_MS);
   timers.add(garageTick, GARAGE_MS);
+  timers.add(litterTick, LITTER_MS);
   timers.start();
 
   // The URL hash is the screen and the chosen frame: Back, forward, and a shared
@@ -658,6 +672,7 @@ function navVisible() {
     frame: frameTabVisible(state.frameControl, state.mirrors, state.framesProbed),
     climate: climateTabVisible(state.climate, state.climateProbed),
     garage: garageTabVisible(state.garage, state.garageProbed),
+    litter: litterTabVisible(state.litter, state.litterProbed),
   };
 }
 
@@ -686,6 +701,9 @@ function showScreen(name) {
   if (screen === "garage" && changed) {
     refreshGarage();
   }
+  if (screen === "litter" && changed) {
+    refreshLitter();
+  }
 }
 
 function syncEverythingOff() {
@@ -709,6 +727,9 @@ function renderHomeStrip() {
       garage: state.garage,
       climateVisible: visible.climate,
       garageVisible: visible.garage,
+      litter: state.litter,
+      litterVisible: visible.litter,
+      formatTime: clockText,
       now: Date.now(),
     }),
   );
@@ -746,6 +767,7 @@ function applyDesktop(matches, initial = false) {
   if (next && !initial && state.screen === "listen") {
     refreshClimate();
     refreshGarage();
+    refreshLitter();
   }
 }
 
@@ -1508,6 +1530,7 @@ function flushSettings() {
   rotationQueue.flush();
   climateQueue.flush();
   garageQueue.flush();
+  litterCard.flush();
   for (const queue of frameQuietQueues.values()) {
     queue.flush();
   }
@@ -2308,6 +2331,11 @@ if (new URLSearchParams(location.search).get("panel") === "1") {
         health: () => state.health,
         garageTap: (action) => onGarageTap(action, true),
         garageBusy: () => garageBusy,
+        litterView: () => litterCard.view(),
+        litterRun: (action) => litterCard.run(action),
+        litterEdit: (patch, options) => litterCard.edit(patch, options),
+        litterBusy: () => litterCard.busy(),
+        litterNotice: () => litterCard.notice(),
         garageNotice: () => (garageEls.error.hidden ? "" : garageEls.error.textContent) || garageEls.sent.textContent,
         progress: () => (state.nowTrack ? progressAt(state.nowTrack, Date.now()) : null),
       });
@@ -4974,3 +5002,67 @@ async function writeGarage(obj) {
   clearFieldError(garageEls.settingsError);
   applyGarage(doc);
 }
+
+// --------------------------------------------------------------------------- //
+// Litter: the robot now, two buttons that ask once more, its settings, the cats
+// and the recent list, plus the sign-in under Settings. The rules are in
+// litter-model.js and the drawing and flows in litter-card.js; this part reads the
+// litter block of the hub's homebody.json, keeps it in state and polls it.
+// --------------------------------------------------------------------------- //
+
+const litterCard = createLitterCard({
+  document,
+  getDoc: () => state.litter,
+  applyDoc: (next) => applyLitter(next),
+  refresh: () => refreshLitter(),
+  post: async (path, body) => {
+    const { url, init } = apiRequest(path, body);
+    const response = await fetch(url, init);
+    return { status: response.status, body: safeJsonParse(await response.text()) };
+  },
+  formatTime: clockText,
+  now: () => Date.now(),
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (id) => clearInterval(id),
+});
+
+let litterTicks = 0;
+
+async function refreshLitter() {
+  let doc = null;
+  try {
+    const response = await fetch("homebody.json", { cache: "no-store" });
+    if (response.ok) {
+      doc = parseLitterText(await response.text());
+    }
+  } catch (_) {
+    doc = null;
+  }
+  applyLitter(doc);
+}
+
+// Take a new litter block (a poll, or the reply to a command) and draw it. A missing
+// one hides the tab, and leaves the screen if it was showing.
+function applyLitter(doc) {
+  state.litter = doc;
+  state.litterProbed = true;
+  if (doc) {
+    litterCard.onDoc(doc);
+  } else {
+    litterCard.render();
+  }
+  renderHomeStrip();
+  if (state.screen === "litter" && !navVisible().litter) {
+    applyHash();
+  } else {
+    syncTabs();
+  }
+}
+
+function litterTick() {
+  litterTicks += 1;
+  if (PANEL_MODE || litterPollShown(state.screen, desktopMode) || litterTicks % LITTER_IDLE_EVERY === 0) {
+    refreshLitter();
+  }
+}
+
