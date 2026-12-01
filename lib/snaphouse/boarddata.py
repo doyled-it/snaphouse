@@ -5,8 +5,9 @@ per block key (calendar, indoor, garage, litter, printer, claude), each
 ``{"as_of": iso|null, "stale_after_s": n, "data": {...}|null}``. Each block has its
 own builder function in :data:`BUILDERS`, so a later change adds or fills one
 block without touching the others, and a builder that fails blanks only its own
-block. The printer and claude blocks are placeholders here; they keep whatever a
-later change published (read back from the previous document).
+block. The printer block comes from the Bambu reader (``snaphouse.bambu``); the claude
+block is a placeholder that keeps whatever a later change published (read back from
+the previous document).
 
 Sources: the calendar views the boards service keeps, and the hub's own
 ``homebody.json`` (read from disk, never through homebody's API). The garage and
@@ -67,6 +68,9 @@ class Context:
     calendars: List[CalendarView]
     previous: Optional[dict]
     tz: tzinfo
+    #: The Bambu reader's answer: (time of its last message, block data or None). None
+    #: when no printer is configured.
+    printer: Optional[tuple] = None
 
 
 def _z(instant: datetime) -> str:
@@ -213,8 +217,34 @@ def _kept_or_placeholder(name: str, ctx: Context) -> dict:
     return _block(name, None, None)
 
 
+PRINTER_STATES = ("idle", "printing", "paused", "finished", "failed")
+PRINTER_NAME_MAX = 60
+
+
+def _printer_data(raw) -> Optional[dict]:
+    """The printer tile fields, each copied only when it has the expected shape."""
+    if not isinstance(raw, dict) or raw.get("state") not in PRINTER_STATES:
+        return None
+    percent, left = raw.get("percent"), raw.get("minutes_left")
+    return {
+        "state": raw["state"],
+        "percent": int(percent) if _num(percent, 0, 100) is not None and float(percent).is_integer() else None,
+        "minutes_left": int(left) if _num(left, 0, 60 * 24 * 60) is not None and float(left).is_integer() else None,
+        "name": _text(raw.get("name"), PRINTER_NAME_MAX),
+        "finished_at": _iso(raw.get("finished_at")),
+        "failed_at": _iso(raw.get("failed_at")),
+        "online": raw.get("online") is True,
+        "urgent": "print_failed" if raw.get("urgent") == "print_failed" else None,
+    }
+
+
 def printer_block(ctx: Context) -> dict:
-    return _kept_or_placeholder("printer", ctx)
+    """The Bambu reader's view. The service passes it in; no printer means a null block."""
+    if not isinstance(ctx.printer, tuple) or len(ctx.printer) != 2:
+        return _block("printer", None, None)
+    as_of, data = ctx.printer
+    stamp = _z(as_of) if isinstance(as_of, datetime) else None
+    return _block("printer", stamp, _printer_data(data))
 
 
 def claude_block(ctx: Context) -> dict:

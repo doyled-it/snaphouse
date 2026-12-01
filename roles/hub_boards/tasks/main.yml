@@ -30,6 +30,8 @@
   ansible.builtin.file:
     path: /var/lib/snaphouse/boards
     state: directory
+    # The boards user owns this directory, so no root task here may follow a link it plants.
+    follow: false
     owner: boards
     group: boards
     mode: "0700"
@@ -39,6 +41,7 @@
   ansible.builtin.file:
     path: /var/lib/snaphouse/public/boards
     state: directory
+    follow: false
     owner: boards
     group: boards
     mode: "0755"
@@ -82,7 +85,7 @@
 
 # The service runs its code in place from /opt/snaphouse, so restart it when its
 # modules change on a self-update. boards.py is the service, boarddata.py builds the
-# document and icscal.py reads the calendars. Gated on the on-device checkout (absent
+# document, icscal.py reads the calendars, bambu.py and mqttmini.py read the printer. Gated on the on-device checkout (absent
 # in the CI container).
 - name: Record the boards module digests so the service restarts when they change
   ansible.builtin.copy:
@@ -95,6 +98,8 @@
     - boards.py
     - boarddata.py
     - icscal.py
+    - bambu.py
+    - mqttmini.py
   when: common_systemd_init
   notify: Restart the boards service
 

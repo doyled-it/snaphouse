@@ -51,6 +51,9 @@ the last-good commit if the apply or verify fails.
   the hub's boards service also fetches the owner's private calendar links from
   `calendar.google.com` and `calendar.proton.me` only (allowlisted in code, https, at most 3
   redirects and only to those two hosts);
+  the hub's printer reader also reaches the Bambu printer on the LAN, TCP 8883 only (listen-only
+  MQTT over TLS; the address is a private or link-local one named only in
+  `/var/lib/snaphouse/boards/printer.json`);
   plus nightstand's list on the `nightstand` host). Lookup requests carry only
   track, show, book, artist, or typed place names and a User-Agent naming the
   public repo.
@@ -1261,6 +1264,77 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
   served by path (it sits under the web root) even on a host without room_picker.
 - **Verify.** `board_data.sh` checks the unit is active and the file is fresh. It reads the file and does
   not curl it, because a request from the hub itself reads as the tunnel and gets 403 by design.
+
+## Printer reader
+
+The hub reads a Bambu Lab printer (left in cloud mode, no printer setting is ever changed) for the
+board's printer block (design: `docs/superpowers/specs/2026-11-30-frame-boards-design.md`, settled item
+9; contract in `docs/cross-repo-features.md`, "Board data file"). It is subscribe only. `lib/snaphouse/mqttmini.py`
+is a stdlib MQTT 3.1.1 client over `ssl` that can write exactly five packets (CONNECT, SUBSCRIBE at QoS 0
+to one topic, PINGREQ, DISCONNECT, and PUBACK for a QoS 1 message). There is no function that builds a
+PUBLISH, and `encode_packet` refuses type 3 and every type outside `ALLOWED_OUT`; `tests/python/test_mqttmini.py`
+pins that and records every byte sent to a fake broker. The parser caps a body at 256 KB, a topic at 256
+bytes, a length at four bytes, refuses QoS 2 and any packet type a listener should not get, and raises only
+`MqttError` (a fuzz test pins it). Reconnects back off from 5 s to 5 min with jitter.
+
+`lib/snaphouse/bambu.py` is the reader. It connects to the printer's TCP 8883 (a constant, not a setting) as
+user `bblp` with the LAN access code as the password and reads `device/<serial>/report`. The address must be
+in 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7 or fe80::/10 (`lan_address_ok`, an explicit list: not
+`is_private`, which also admits 6to4, mapped and reserved ranges), checked at every connect and by `setup`.
+
+- **Secrets.** Host, serial and access code live only in `/var/lib/snaphouse/boards/printer.json`, mode 0600 in
+  the 0700 boards directory, owned by the `boards` user. The reader refuses to run on a looser mode and logs only
+  a fixed code (`file-mode`, `dir-mode`, `invalid`, `unreadable`). None of the three values and no job name is
+  ever logged, printed, put in an error text or in `board-data.json` (tests use canaries). The job name is not
+  written to the state file either.
+- **Certificate pin.** The printer's certificate is self-signed. The leaf's SHA-256 is stored on the first
+  connect in `printer-cert.sha256` (0600), after the printer has accepted the login and the subscription, so a
+  wrong device is never pinned. A different certificate is refused right after the handshake and
+  before CONNECT, so the access code never reaches it; the log says `printer certificate changed, not connecting`
+  with the first 8 hex characters of each fingerprint. `snaphouse printer forget-cert` removes the pin
+  (`setup` also removes it when the address or serial changes).
+- **Delta reports.** Bambu sends partial reports and a subscribe-only client cannot ask for a full one
+  (`pushall` is a publish), so `PrinterState` merges fields as they arrive and a field is unknown until seen.
+  Finished and Failed stay until the next print starts and show how long ago. `printer-state.json` (0600, no
+  job name) keeps them and the last `gcode_state`, so the nightly reboot does not blank the block: a persisted
+  Finished or Failed shows at once, a persisted IDLE shows idle at once (unless progress deltas say a print
+  began while the hub was down, then it is unknown), and a persisted RUNNING, PREPARE or PAUSE shows printing
+  or paused only once a delta that can only belong to a print (`mc_percent` 1 to 99, or `mc_remaining_time`
+  above 0; a settling 100 percent or 0 minutes does not count) arrives after the restart. The same test lets a
+  print that began while the hub was down replace a persisted Finished or Failed. A restored idle or printing
+  state whose saved time (refreshed every 5 minutes while the link is up) is over a day old is unknown until a
+  live report; Finished and Failed are kept however old. Before any of that, `data` is null.
+- **Online and as_of.** `online` means the link is alive, not that a report came lately: an idle printer sends
+  no reports for hours. Any completed packet (a report or a PINGRESP, answered every 30 s) is a heartbeat;
+  `online` is true while the last one is under 120 s old (30 s after the link drops, so a quick reconnect does
+  not flap), and the block's `as_of` is the last heartbeat (republished at most once a minute), so a printer
+  that is switched off drops the link, reads `online: false` and goes stale after `stale_after_s`. Bytes of a
+  packet that never completes do not count, and neither does a refused login: the CONNACK is read before the
+  subscription is confirmed, so only a confirmed session produces heartbeats. A refused login logs and prints
+  "the printer refused the connection (check the access code)" (never the code).
+- **Urgent.** A move into FAILED, or a first nonzero `print_error` while printing, sets `urgent:
+  "print_failed"` for 10 minutes. `print_error` 50348044 (`PRINT_ERROR_CANCELLED`, "task cancelled") is the
+  owner's own cancel: the state still reads `failed`, but it is never urgent (confirm on a real printer).
+- **Service.** `snaphouse-boards` starts the reader in a thread when `printer.json` exists and stops it when it
+  goes; absent means `printer.data: null` and no log noise. The block is republished when a shown value changes
+  (percent in 1 percent steps) and its `as_of` moves at most once a minute otherwise; a changed
+  `printer.json` (mtime or inode) restarts the reader, so `setup` takes effect without a service restart (the old
+  thread is waited for first, so two readers never write the pin and state together). A reader failure never
+  touches the calendar or other blocks. The unit sets no IP filter (systemd cannot filter by port); the port
+  and address rules are enforced in code.
+- **CLI** (`snaphouse printer`, root, on the hub): `setup` (refuses without a terminal, because getpass would
+  echo; hidden prompts, shapes checked, writes the file, restarts nothing, and tells the owner to run
+  `snaphouse printer probe`), `probe` (one-shot, read only: waits up to 60 s and prints only field names, state,
+  percent, minutes left, whether the certificate was pinned, and `data flowing (the printer's mode was not
+  changed)` or `no data received`), `forget-cert`, `status`. Root never changes ownership by path inside the
+  service-owned directory (the service user could swap a symlink in): files are created 0600 and `fchown`ed on
+  the open descriptor (`write_private`), the config and the pin are opened with `O_NOFOLLOW | O_NONBLOCK` and
+  must be regular files (a FIFO planted there cannot hang a root command). The role has no task on the printer
+  files at all, and every task that names the two service-owned directories is a `file`, `stat`, `copy` or
+  `template` with `follow: false` (or the account with `create_home: false`); a test scans the whole task text,
+  so a `command`, `shell`, `lineinfile`, `recurse` or a path in a variable fails it. Hidden prompts go through an injectable `getpass` in tests.
+- **Verify.** `board_data.sh` also checks, when `printer.json` exists, that the files are private and the
+  document carries a printer block. It never checks the block's age: a quiet printer must not fail an update.
 
 ## Tooling
 

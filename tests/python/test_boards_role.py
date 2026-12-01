@@ -260,3 +260,121 @@ def test_agents_outbound_list_names_the_two_calendar_hosts():
     text = (REPO / "AGENTS.md").read_text()
     assert "calendar.google.com" in text and "calendar.proton.me" in text
     assert "## Boards data service" in text
+
+
+# --------------------------------------------------------------------------- #
+# the printer reader (H4)
+# --------------------------------------------------------------------------- #
+
+
+def test_role_restarts_the_service_when_the_printer_modules_change():
+    loops = [t.get("loop") for t in _find("copy") if ".sha1" in str(_module(t)[1].get("dest", ""))]
+    flat = [i for loop in loops if loop for i in loop]
+    assert {"bambu.py", "mqttmini.py"} <= set(flat)
+
+
+def test_unit_does_not_filter_the_lan_so_the_reader_can_reach_the_printer():
+    unit = _render(UNIT_TEMPLATE)
+    code = _code(unit)
+    assert "IPAddressDeny" not in code and "IPAddressAllow" not in code
+    assert "AF_INET" in code and "ReadWritePaths=/var/lib/snaphouse/boards " in code
+    assert "8883" in unit  # the comment names the one extra port, in the header
+    assert "never inbound" in unit.lower() or "no inbound" in unit.lower()
+
+
+def test_verify_check_covers_the_printer_reader_without_failing_on_a_quiet_printer():
+    text = VERIFY_CHECK.read_text()
+    code = _code(text)
+    assert "printer.json" in code
+    assert "stat -c %a" in code
+    assert '.blocks.printer | has("data")' in text
+    # An idle printer may say nothing for hours, so staleness of the printer block is
+    # never a failure (it would roll back a self-update).
+    assert "as_of" not in code
+
+
+def test_agents_documents_the_printer_reader_and_its_one_outbound_lan_port():
+    text = (REPO / "AGENTS.md").read_text()
+    assert "## Printer reader" in text
+    assert "TCP 8883" in text and "printer.json" in text
+    for needle in ("subscribe only", "printer-cert.sha256", "forget-cert", "snaphouse printer probe"):
+        assert needle in text
+
+
+def test_cross_repo_contract_documents_the_printer_block():
+    text = (REPO / "docs/cross-repo-features.md").read_text()
+    for needle in ('"print_failed"', "finished_at", "failed_at", "*Printer.*"):
+        assert needle in text
+
+
+WATCHED = ("/var/lib/snaphouse/boards", "/var/lib/snaphouse/public/boards")
+SAFE_MODULES = (".file", ".copy", ".template", ".stat")
+OTHER_WRITERS = ("command", "shell", "raw", "script", "lineinfile", "replace", "blockinfile", "unarchive",
+                 "get_url", "acl", "synchronize", "git", "assemble", "ini_file", "cron")
+
+
+def scan_secret_path_tasks(tasks):
+    """Problems with tasks that touch the service-owned directories (the boards user owns
+    them and can plant symlinks, so root must never follow one or run a free-form command
+    there). Works on the whole task text, so a path inside a command, a loop or a variable
+    name is caught too."""
+    problems, checked = [], 0
+    for task in tasks:
+        module, args = _module(task)
+        text = yaml.dump(task)
+        if "recurse" in text:
+            problems.append(f"{task.get('name')}: recurse is not allowed")
+        touches = any(w in text for w in WATCHED) or "boards_dir" in text or "boards_state" in text
+        if module.rsplit(".", 1)[-1] in OTHER_WRITERS and (
+                touches or any(w in text for w in ("chown", "chmod", "setfacl"))):
+            problems.append(f"{task.get('name')}: {module} must not touch the service-owned paths")
+            continue
+        if not touches:
+            continue
+        checked += 1
+        if module.endswith(".user"):
+            # The service account names the directory as its home but must never create or move it.
+            if args.get("create_home") is not False or args.get("move_home"):
+                problems.append(f"{task.get('name')}: the user module must set create_home: false")
+        elif not module.endswith(SAFE_MODULES):
+            problems.append(f"{task.get('name')}: {module} is not allowed on the service-owned paths")
+        elif args.get("follow") is not False:
+            problems.append(f"{task.get('name')}: must set follow: false")
+    return problems, checked
+
+
+def test_no_task_touching_the_service_owned_directories_follows_links_or_runs_free_form():
+    problems, checked = scan_secret_path_tasks(_tasks())
+    assert problems == []
+    assert checked >= 3  # the two directories and the account, so the scan is not vacuous
+
+
+def test_the_scan_catches_the_mutations_a_reviewer_tried():
+    def task(**kw):
+        return {"name": "x", **kw}
+
+    bad = [
+        task(**{"ansible.builtin.command": "chown -R boards /var/lib/snaphouse/boards"}),
+        task(**{"ansible.builtin.shell": "chmod 600 /var/lib/snaphouse/public/boards/x"}),
+        task(**{"ansible.builtin.command": "setfacl -m u:a:r /srv/x"}),
+        task(**{"ansible.builtin.lineinfile": {"path": "/var/lib/snaphouse/boards/printer.json", "line": "x"}}),
+        task(**{"ansible.builtin.file": {"path": "{{ boards_dir }}/x", "mode": "0600"}}),
+        task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory"}}),
+        task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory",
+                                          "follow": False, "recurse": True}}),
+        task(**{"ansible.builtin.unarchive": {"src": "a.tgz", "dest": "/var/lib/snaphouse/boards"}}),
+    ]
+    for t in bad:
+        problems, _ = scan_secret_path_tasks([t])
+        assert problems, t
+    good = task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory",
+                                             "follow": False}})
+    assert scan_secret_path_tasks([good]) == ([], 1)
+
+
+def test_root_never_touches_the_printer_files_in_the_service_owned_directory():
+    # The service writes them 0600 from the first byte, the CLI applies the owner through
+    # fchown and load_config refuses an unsafe mode, so a root task here adds only a race.
+    text = (ROLE / "tasks/main.yml").read_text()
+    for name in ("printer.json", "printer-cert.sha256", "printer-state.json"):
+        assert name not in _code(text)

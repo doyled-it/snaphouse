@@ -383,14 +383,6 @@ def test_unchanged_ticks_leave_the_file_alone(env):
     assert os.stat(env.public / "board-data.json").st_mtime_ns == first
 
 
-def test_the_previous_printer_block_is_kept_across_a_restart(env):
-    (env.public / "board-data.json").write_text(json.dumps({"blocks": {"printer": {"as_of": None, "stale_after_s": 300, "data": {"state": "idle"}}}}))
-    svc = boards.BoardsService(state_dir=env.state, public_dir=env.public, homebody_path=env.home,
-                               fetcher=env.fetcher, now=env.clock, tz=TZ, pool=SyncPool())
-    svc.tick()
-    assert doc(env)["blocks"]["printer"]["data"] == {"state": "idle"}
-
-
 def test_nothing_sensitive_reaches_logs_the_published_file_or_errors(env, caplog):
     caplog.set_level(logging.DEBUG)
     write_home(env)
@@ -549,3 +541,188 @@ def test_query_order_does_not_make_a_new_calendar(env):
     c = a.replace("K1", "K2")
     env.fetcher.replies[c] = ICS
     assert len(add(env, c)) == 2
+
+
+# --------------------------------------------------------------------------- #
+# the printer reader inside the service
+# --------------------------------------------------------------------------- #
+
+PRINTER_CANARY = "PRINTER-CANARY-JOB"
+
+
+class FakeReader:
+    """Stands in for bambu.PrinterReader: a settable snapshot, start and stop counted."""
+
+    def __init__(self, state_dir):
+        self.state_dir = state_dir
+        self.started = 0
+        self.stopped = 0
+        self.snap = (None, None)
+        self.boom = False
+        self.running = False
+        self.linger = False  # True: the thread outlasts stop(), as one stuck in a connect would
+
+    def start(self):
+        self.started += 1
+        self.running = True
+
+    def stop(self):
+        self.stopped += 1
+        self.running = self.linger
+
+    def alive(self):
+        return self.running
+
+    def snapshot(self):
+        if self.boom:
+            raise RuntimeError(f"reader exploded {PRINTER_CANARY}")
+        return self.snap
+
+
+def printer_env(env):
+    made = []
+
+    def factory(state_dir):
+        reader = FakeReader(state_dir)
+        made.append(reader)
+        return reader
+
+    svc = boards.BoardsService(state_dir=env.state, public_dir=env.public, homebody_path=env.home,
+                               fetcher=env.fetcher, now=env.clock, tz=TZ, pool=SyncPool(),
+                               reader_factory=factory)
+    return svc, made
+
+
+def printer_data(percent=10, state="printing"):
+    return {"state": state, "percent": percent, "minutes_left": 30, "name": PRINTER_CANARY,
+            "finished_at": None, "failed_at": None, "online": True, "urgent": None}
+
+
+def configure_printer(env):
+    env.state.mkdir(mode=0o700, exist_ok=True)
+    (env.state / "printer.json").write_text("{}")
+
+
+def tick_service(svc, env, **delta):
+    env.clock.advance(**delta)
+    svc.tick()
+
+
+def test_without_printer_json_there_is_no_reader_and_the_block_is_null(env):
+    svc, made = printer_env(env)
+    svc.tick()
+    assert made == []
+    assert doc(env)["blocks"]["printer"] == {"as_of": None, "stale_after_s": 300, "data": None}
+
+
+def test_a_configured_printer_starts_one_reader_and_fills_the_block(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    assert len(made) == 1 and made[0].started == 1
+    made[0].snap = (env.clock.t - timedelta(seconds=3), printer_data())
+    tick_service(svc, env, seconds=5)
+    block = doc(env)["blocks"]["printer"]
+    assert block["data"]["state"] == "printing" and block["data"]["percent"] == 10
+    assert block["stale_after_s"] == 300 and block["as_of"] is not None
+    svc.tick()
+    assert len(made) == 1  # not restarted on every tick
+
+
+def test_removing_printer_json_stops_the_reader_and_clears_the_block(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].snap = (env.clock.t, printer_data())
+    tick_service(svc, env, seconds=5)
+    assert doc(env)["blocks"]["printer"]["data"] is not None
+    (env.state / "printer.json").unlink()
+    tick_service(svc, env, seconds=5)
+    assert made[0].stopped == 1
+    assert doc(env)["blocks"]["printer"]["data"] is None
+
+
+def test_the_file_is_rewritten_when_the_percent_changes_but_not_for_every_message(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].snap = (env.clock.t, printer_data(10))
+    tick_service(svc, env, seconds=5)
+    path = env.public / "board-data.json"
+    first = os.stat(path).st_mtime_ns
+    for _ in range(7):  # a message a second: as_of moves, nothing shown changes
+        made[0].snap = (env.clock.t, printer_data(10))
+        tick_service(svc, env, seconds=5)
+    assert os.stat(path).st_mtime_ns == first
+    made[0].snap = (env.clock.t, printer_data(11))
+    tick_service(svc, env, seconds=5)
+    assert doc(env)["blocks"]["printer"]["data"]["percent"] == 11
+
+
+def test_as_of_is_refreshed_at_least_once_a_minute_so_it_never_looks_stale(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].snap = (env.clock.t, printer_data(10))
+    tick_service(svc, env, seconds=5)
+    first = doc(env)["blocks"]["printer"]["as_of"]
+    for _ in range(20):  # 100 s of unchanged data but live messages
+        made[0].snap = (env.clock.t, printer_data(10))
+        tick_service(svc, env, seconds=5)
+    assert doc(env)["blocks"]["printer"]["as_of"] != first
+
+
+def test_a_failing_reader_never_blanks_the_other_blocks(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    write_home(env)
+    add(env)
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].boom = True
+    tick_service(svc, env, seconds=5)
+    blocks = doc(env)["blocks"]
+    assert blocks["printer"]["data"] is None
+    assert blocks["indoor"]["data"] is not None
+    assert PRINTER_CANARY not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+def test_the_job_name_never_reaches_a_log(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].snap = (env.clock.t, printer_data())
+    tick_service(svc, env, seconds=5)
+    assert PRINTER_CANARY not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+def test_changing_printer_json_restarts_the_reader(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    assert len(made) == 1
+    svc.tick()
+    assert len(made) == 1
+    path = env.state / "printer.json"
+    path.write_text('{"host": "changed"}')  # a new address: same name, new content and mtime
+    os.utime(path, ns=(1, 2))
+    svc.tick()
+    assert made[0].stopped == 1 and len(made) == 2 and made[1].started == 1
+
+
+def test_a_replaced_config_waits_for_the_old_reader_thread_before_starting_the_next(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].linger = True
+    path = env.state / "printer.json"
+    path.write_text('{"host": "changed"}')
+    os.utime(path, ns=(1, 2))
+    svc.tick()  # stop() was called, but the old thread is still in its connect
+    assert made[0].stopped == 1 and len(made) == 1
+    svc.tick()
+    assert len(made) == 1  # still waiting: two readers never run at once
+    made[0].running = False
+    svc.tick()
+    assert len(made) == 2 and made[1].started == 1

@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from snaphouse import boarddata, boardspec, icscal
+from snaphouse import bambu, boarddata, boardspec, icscal
 
 DEFAULT_PORT = 8785
 GUARD_HEADER = "X-Snaphouse"
@@ -51,6 +51,8 @@ STAGGER_S = 20
 BACKOFF_FIRST_S = 60
 STALE_AFTER_S = 1800
 TICK_S = 5
+#: The printer block's as_of is moved on at most this often while its shown values are unchanged.
+PRINTER_AS_OF_STEP_S = 60
 MAX_BODY_BYTES = 64 * 1024
 _MAX_DRAIN_BYTES = 1024 * 1024
 
@@ -132,6 +134,7 @@ class BoardsService:
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         tz: Optional[tzinfo] = None,
         pool=None,
+        reader_factory: Optional[Callable[[Path], object]] = None,
     ) -> None:
         self._state_dir = Path(state_dir)
         self._store_path = self._state_dir / "calendars.json"
@@ -150,6 +153,11 @@ class BoardsService:
         self._started = now()
         self._next_id = 1
         self._cals: Dict[str, _Cal] = {}
+        self._reader_factory = reader_factory or (lambda state_dir: bambu.PrinterReader(state_dir))
+        self._reader = None
+        self._printer_stamp: Optional[tuple] = None
+        self._retiring = None  # a stopped reader whose thread is still winding down
+        self._printer_pub: Optional[tuple] = None
         self._ensure_state_dir()
         self._load()
 
@@ -349,7 +357,62 @@ class BoardsService:
         for cid, link in due:
             self._pool.submit(self._refresh, cid, link)
         self._poll_homebody()
+        self._sync_printer()
         self._publish()
+
+    def stop(self) -> None:
+        """Stop the printer reader (the worker threads are daemons)."""
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            reader.stop()
+
+    def _sync_printer(self) -> None:
+        """Start the reader when printer.json appears and stop it when it goes away."""
+        if self._retiring is not None:
+            if getattr(self._retiring, "alive", lambda: False)():
+                return  # never run two readers at once: they would both write the pin and state
+            self._retiring = None
+        configured = bambu.printer_configured(self._state_dir)
+        stamp = bambu.printer_stamp(self._state_dir)
+        if configured and self._reader is not None and stamp != self._printer_stamp:
+            # `setup` replaced the settings (a new address, serial or code): connect afresh.
+            old = self._reader
+            self.stop()
+            if old is not None and getattr(old, "alive", lambda: False)():
+                self._retiring = old
+            self._printer_pub = None
+            _log.info("printer settings changed, restarting the reader")
+            if self._retiring is not None:
+                return
+        if configured and self._reader is None:
+            try:
+                reader = self._reader_factory(self._state_dir)
+                reader.start()
+                self._reader = reader
+                self._printer_stamp = stamp
+                _log.info("printer reader started")
+            except Exception as exc:  # noqa: BLE001 - class name only
+                _log.error("printer reader could not start error=%s", type(exc).__name__)
+        elif not configured and self._reader is not None:
+            self.stop()
+            self._printer_pub = None
+            _log.info("printer reader stopped")
+
+    def _printer_input(self) -> Optional[tuple]:
+        """What the printer block shows: published when its values change, as_of at most each minute."""
+        if self._reader is None:
+            return None
+        try:
+            as_of, data = self._reader.snapshot()
+        except Exception as exc:  # noqa: BLE001 - never blanks another block
+            _log.error("printer snapshot error=%s", type(exc).__name__)
+            return (None, None)
+        pub = self._printer_pub
+        if pub is None or data != pub[1] or (
+            as_of is not None and (pub[0] is None or (as_of - pub[0]).total_seconds() >= PRINTER_AS_OF_STEP_S)
+        ):
+            self._printer_pub = pub = (as_of, data)
+        return pub
 
     def _refresh(self, cid: str, link: str) -> None:
         parsed: Optional[icscal.ParsedCalendar] = None
@@ -404,7 +467,7 @@ class BoardsService:
             ]
         doc = boarddata.build_document(
             boarddata.Context(now=now, homebody=self._homebody, calendars=views,
-                              previous=self._previous, tz=self._tz)
+                              previous=self._previous, tz=self._tz, printer=self._printer_input())
         )
         self._previous = doc
         self._writer.publish(doc)
@@ -582,6 +645,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         pass
     finally:
         stop.set()
+        service.stop()
         server.server_close()
     return 0
 

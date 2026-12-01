@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -70,14 +70,44 @@ def test_placeholders_for_printer_and_claude():
 
 
 def test_a_later_pr_block_survives_a_rebuild():
-    previous = {"blocks": {"printer": {"as_of": "2026-03-08T13:59:00Z", "stale_after_s": 300, "data": {"state": "printing"}}}}
+    previous = {"blocks": {"claude": {"as_of": "2026-03-08T13:59:00Z", "stale_after_s": 300, "data": {"used": 1}}}}
     doc = boarddata.build_document(ctx(previous=previous))
-    assert doc["blocks"]["printer"]["data"] == {"state": "printing"}
-    assert doc["blocks"]["claude"]["data"] is None
+    assert doc["blocks"]["claude"]["data"] == {"used": 1}
+    # The printer block is the reader's alone: a previous document never fills it.
+    assert doc["blocks"]["printer"] == {"as_of": None, "stale_after_s": 300, "data": None}
     # A malformed previous block is replaced by the placeholder.
     bad = {"blocks": {"printer": "x", "claude": {"data": 1}}}
     doc = boarddata.build_document(ctx(previous=bad))
     assert doc["blocks"]["printer"]["data"] is None and doc["blocks"]["claude"]["data"] is None
+
+
+PRINTER_DATA = {"state": "printing", "percent": 42, "minutes_left": 75, "name": "Example part",
+                "finished_at": None, "failed_at": None, "online": True, "urgent": None}
+
+
+def test_printer_block_copies_only_the_known_tile_fields():
+    as_of = NOW - timedelta(seconds=20)
+    data = dict(PRINTER_DATA, serial="0AAAAAAAAAAAAAA", extra=1)
+    block = boarddata.build_document(ctx(printer=(as_of, data)))["blocks"]["printer"]
+    assert block == {"as_of": "2026-03-08T13:59:40Z", "stale_after_s": 300, "data": PRINTER_DATA}
+
+
+def test_printer_block_nulls_values_of_the_wrong_shape():
+    bad = {"state": "exploding", "percent": 400, "minutes_left": "x", "name": 5,
+           "finished_at": "yesterday", "failed_at": 3, "online": "yes", "urgent": "other"}
+    block = boarddata.build_document(ctx(printer=(NOW, bad)))["blocks"]["printer"]
+    assert block["data"] is None  # an unknown state means no usable data
+    ok_state = dict(bad, state="finished")
+    data = boarddata.build_document(ctx(printer=(NOW, ok_state)))["blocks"]["printer"]["data"]
+    assert data == {"state": "finished", "percent": None, "minutes_left": None, "name": None,
+                    "finished_at": None, "failed_at": None, "online": False, "urgent": None}
+
+
+def test_printer_block_with_no_data_keeps_as_of():
+    block = boarddata.build_document(ctx(printer=(NOW, None)))["blocks"]["printer"]
+    assert block == {"as_of": "2026-03-08T14:00:00Z", "stale_after_s": 300, "data": None}
+    block = boarddata.build_document(ctx(printer=(None, None)))["blocks"]["printer"]
+    assert block == {"as_of": None, "stale_after_s": 300, "data": None}
 
 
 def test_builders_are_one_function_per_block():
