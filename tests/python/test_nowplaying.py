@@ -1024,6 +1024,43 @@ def test_pause_keeps_controllable_when_house_switches_to_airplay():
     assert tracker.now_playing_doc(dt(12))["track"]["controllable"] is True
 
 
+def test_restart_during_pause_learns_bluetooth_source_and_control():
+    # Issue #225 follow-up: a fresh tracker (service restart) while Bluetooth is
+    # paused and idle. House follows AirPlay (canControl false) but still carries
+    # the paused track's metadata; no input is playing, so only the Bluetooth
+    # stream's own properties say whose track it is.
+    tracker = Tracker("House", [], hold_s=600)
+    house = props(status="stopped", position=None)
+    house["canControl"] = False
+    paused = _bt_props(status="paused", position=5.0)
+    tracker.on_server(_server_with_bt_props(house, paused), dt(0))
+    track = tracker.now_playing_doc(dt(1))["track"]
+    assert track["source"] == "bluetooth"
+    assert track["controllable"] is True
+
+
+def test_restart_with_paused_airplay_track_is_not_claimed_by_idle_phone():
+    tracker = Tracker("House", [], hold_s=600)
+    house = props(title="Mac Song", artist="Mac Artist", status="stopped", position=None)
+    house["canControl"] = False
+    phone = _bt_props(title="Phone Song", artist="Phone Artist", status="paused", position=5.0)
+    tracker.on_server(_server_with_bt_props(house, phone), dt(0))
+    track = tracker.now_playing_doc(dt(1))["track"]
+    assert track["title"] == "Mac Song"
+    assert track["source"] != "bluetooth"
+    assert track["controllable"] is False
+
+
+def test_restart_with_airplay_idle_and_no_player_keeps_source_unknown():
+    tracker = Tracker("House", [], hold_s=600)
+    house = props(status="stopped", position=None)
+    house["canControl"] = False
+    gone = _bt_props(status="paused", position=5.0, control=False)
+    tracker.on_server(_server_with_bt_props(house, gone), dt(0))
+    track = tracker.now_playing_doc(dt(1))["track"]
+    assert track is None or track["source"] is None
+
+
 def test_controllable_clears_when_the_bluetooth_player_goes_away():
     tracker = Tracker("House", [], hold_s=600)
     playing = _bt_props(position=0.0)

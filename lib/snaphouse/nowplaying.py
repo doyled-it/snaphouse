@@ -218,6 +218,16 @@ def _parse_track(properties: dict) -> _TrackInfo | None:
     )
 
 
+def _same_track(a: _TrackInfo | None, b: _TrackInfo | None) -> bool:
+    """Whether two parsed tracks are the same: equal title, and equal artist
+    when both carry one."""
+    if a is None or b is None:
+        return False
+    if a.key[0] != b.key[0]:
+        return False
+    return not (a.key[1] and b.key[1]) or a.key[1] == b.key[1]
+
+
 def _rooms_for(groups: list[dict], house_stream: str) -> list[str]:
     """The names of the unmuted, connected clients on the House stream.
 
@@ -523,6 +533,23 @@ class Tracker:
             if stream is not None and stream.get("status") == "playing":
                 self._source = source_name
                 break
+        else:
+            # Nothing is playing. After a service restart during a pause the
+            # source was never seen, yet House still carries the paused track
+            # while following AirPlay. A phone player on the Bluetooth stream
+            # means the track is Bluetooth's (issue #225).
+            # The Bluetooth stream's own track must match the one House carries,
+            # so a paused AirPlay track is never claimed while a phone sits idle.
+            bluetooth = by_id.get("Bluetooth")
+            bt_props = (bluetooth or {}).get("properties") or {}
+            if (
+                self._source is None
+                and bt_props.get("canControl") is True
+                and _same_track(_parse_track(bt_props), _parse_track(
+                    (house or {}).get("properties") or {}
+                ))
+            ):
+                self._source = "bluetooth"
 
         self._rooms = _rooms_for(groups, self._house_stream)
 
