@@ -13,6 +13,7 @@ import {
   intervalSegments,
   nowView,
   frameArtError,
+  runPlan,
   minutesLabel,
 } from "../../roles/room_picker/files/site/frame-art-model.js";
 import { parseArtControl, parseArtIndex } from "../../roles/room_picker/files/site/rooms-model.js";
@@ -190,14 +191,70 @@ test("nowView without a history entry or another screen shows the caption", () =
   assert.deepEqual(other, { title: "", sub: "Showing the weather. Art resumes shortly." });
 });
 
-test("frameArtError re-reads the index on a missing folder and keeps the hub's sentence", () => {
-  assert.deepEqual(frameArtError({ ok: false, status: 404, error: "That folder does not exist." }), {
+test("frameArtError re-reads the library only for a folder switch 404", () => {
+  const folder = { path: "/api/art/folder/enable" };
+  const settings = { path: "/api/art/settings" };
+  assert.deepEqual(frameArtError({ ok: false, status: 404, error: "That folder does not exist." }, folder), {
     message: "That folder does not exist.",
     reread: true,
   });
-  assert.deepEqual(frameArtError({ ok: false, status: 400, error: "Bad value." }), { message: "Bad value.", reread: false });
-  assert.deepEqual(frameArtError({ ok: false, error: "Could not reach the art service." }), {
+  assert.deepEqual(frameArtError({ ok: false, status: 404, error: "Unknown frame." }, settings), {
+    message: "Unknown frame.",
+    reread: false,
+  });
+  assert.deepEqual(frameArtError({ ok: false, status: 400, error: "Bad value." }, folder), { message: "Bad value.", reread: false });
+  assert.deepEqual(frameArtError({ ok: false, error: "Could not reach the art service." }, folder), {
     message: "Could not reach the art service.",
     reread: false,
   });
+});
+
+test("parseArtControl says whether the hub knows per-frame settings", () => {
+  assert.equal(parseArtControl({ settings: { rotate_minutes: 60, folders_enabled: [] }, frames: {} }).perFrame, true);
+  assert.equal(parseArtControl({ settings: { rotate_minutes: 60, folders_enabled: [] } }).perFrame, false);
+  assert.equal(parseArtControl(null).perFrame, false);
+});
+
+const PLAN_WRITTEN = { rotate_minutes: 60, "folder:A": false, "folder:B": false, "folder:C": false };
+const PLAN_NEXT = { rotate_minutes: 30, "folder:A": true, "folder:B": true, "folder:C": true };
+
+test("runPlan writes every changed key and folds each one into the written map", async () => {
+  const sent = [];
+  const out = await runPlan(PLAN_WRITTEN, PLAN_NEXT, "office", false, async (path, body) => {
+    sent.push([path, body]);
+    return { ok: true };
+  });
+  assert.equal(sent.length, 4);
+  assert.deepEqual(out.written, PLAN_NEXT);
+  assert.equal(out.failed, null);
+  assert.deepEqual(writePlan(out.written, PLAN_NEXT, "office", false), []);
+});
+
+test("runPlan drops a folder that is gone, keeps going, and asks for a re-read", async () => {
+  const out = await runPlan(PLAN_WRITTEN, PLAN_NEXT, "office", false, async (path, body) =>
+    body.name === "B" ? { ok: false, status: 404, error: "That folder does not exist." } : { ok: true }
+  );
+  assert.deepEqual(out.written, PLAN_NEXT);
+  assert.equal(out.rereadLibrary, true);
+  assert.equal(out.refused, "That folder does not exist.");
+  assert.equal(out.failed, null);
+});
+
+test("runPlan stops at a failure and a retry sends only what is left", async () => {
+  let calls = 0;
+  const out = await runPlan(PLAN_WRITTEN, PLAN_NEXT, "office", false, async () => {
+    calls += 1;
+    return calls === 3 ? { ok: false, status: 503, error: "Try again." } : { ok: true };
+  });
+  assert.equal(out.failed, "Try again.");
+  assert.deepEqual(out.written, { ...PLAN_WRITTEN, rotate_minutes: 30, "folder:A": true });
+  const rest = writePlan(out.written, PLAN_NEXT, "office", false);
+  assert.deepEqual(rest.map((step) => step.key), ["folder:B", "folder:C"]);
+});
+
+test("runPlan on an unknown frame is a failure, not a dropped key", async () => {
+  const out = await runPlan(PLAN_WRITTEN, PLAN_NEXT, "gone", false, async () => ({ ok: false, status: 404, error: "Unknown frame." }));
+  assert.equal(out.failed, "Unknown frame.");
+  assert.equal(out.rereadFrames, true);
+  assert.deepEqual(out.written, PLAN_WRITTEN);
 });

@@ -123,8 +123,36 @@ export function nowView({ isArt, caption, current, rotateMinutes, updatedAt, now
   return { title: current.title, sub: parts.join(", ") };
 }
 
-// A refused write: the hub's own sentence. A 404 means a folder was removed
-// since the page last read the index, so the page reads it again.
-export function frameArtError(result) {
-  return { message: result.error, reread: result.status === 404 };
+// A refused write: the hub's own sentence. A 404 on a folder switch means the
+// folder was removed since the page last read the library, so the page reads it
+// again. A 404 anywhere else (the settings write) means the frame is unknown.
+export function frameArtError(result, step) {
+  return { message: result.error, reread: result.status === 404 && Boolean(step) && step.path === "/api/art/folder/enable" };
+}
+
+// Send a frame's changed keys in order and fold each answer into the written map
+// (what the hub holds), so a retry after a partial failure sends only what is
+// left. `post(path, body)` returns { ok, status?, error? }. A folder that is gone
+// is dropped and the run goes on (`refused` holds the hub's sentence); any other
+// refusal stops the run (`failed`). Returns { written, failed, refused,
+// rereadLibrary, rereadFrames }.
+export async function runPlan(written, obj, frameId, legacy, post) {
+  let held = { ...(written || {}) };
+  const out = { written: held, failed: null, refused: null, rereadLibrary: false, rereadFrames: false };
+  for (const step of writePlan(held, obj, frameId, legacy)) {
+    const result = await post(step.path, step.body);
+    if (!result.ok) {
+      const failure = frameArtError(result, step);
+      if (!failure.reread) {
+        out.failed = failure.message;
+        out.rereadFrames = result.status === 404;
+        return out;
+      }
+      out.refused = failure.message;
+      out.rereadLibrary = true;
+    }
+    held = { ...held, [step.key]: obj[step.key] };
+    out.written = held;
+  }
+  return out;
 }

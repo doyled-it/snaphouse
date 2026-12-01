@@ -3470,11 +3470,17 @@ a.row-title {
 
 /* --- Per-frame gallery and frame art ------------------------------------- */
 
-.frame-art-h { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.frame-art-h { margin: 0; font-size: 1.3rem; font-weight: 700; }
+.frame-art { margin-top: 16px; }
 
-.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 24px; background: var(--fill); justify-self: start; }
-.seg-btn { min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 28px; background: var(--fill); justify-self: start; }
+.seg-btn { min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer; }
 .seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+#gallery-home, #gallery-grid-view { display: grid; gap: 16px; }
+#gallery-home > .panel, #gallery-grid-view > .panel { margin: 0; }
+.g-page-title { margin: 0; font-size: 1.3rem; font-weight: 700; }
+.g-h { font-size: 1.05rem; font-weight: 700; color: var(--ink); letter-spacing: 0; }
 
 .g-frames, .g-folders { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .g-folders { gap: 8px; }
@@ -3489,18 +3495,16 @@ a.row-title {
 .g-label { color: var(--ink-2); font-size: 0.82rem; font-weight: 600; }
 .g-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .g-pill { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; background: var(--fill-hover); color: var(--ink-2); font-size: 0.78rem; font-weight: 700; text-decoration: none; }
-.g-pill-link { min-height: 28px; }
-.g-edit { justify-self: start; text-decoration: none; }
+.g-pill-link { min-height: 44px; padding: 0 14px; font-size: 0.85rem; }
+.g-edit, .g-back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; background: transparent; border: 1px solid var(--line-strong); color: var(--ink); font-size: 0.9rem; text-decoration: none; }
+.g-edit { justify-self: start; }
+.g-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .g-folder { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; min-height: 48px; padding: 8px 12px; border-radius: 12px; background: var(--fill-hover); color: var(--ink); text-decoration: none; }
-.g-folder-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.g-folder-name { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .g-folder-meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
-.g-top { display: flex; align-items: center; gap: 12px; }
-.g-title { margin: 0; overflow-wrap: anywhere; }
+.g-top { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.g-title { margin: 0; font-size: 1.3rem; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
 
 @media (max-width: 520px) {
   .g-frame { grid-template-columns: 1fr; }
 }
-
-.g-edit, .g-back { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; background: transparent; border: 1px solid var(--line-strong); color: var(--ink); font-size: 0.88rem; }
-.g-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.g-title { font-size: 1.3rem; }

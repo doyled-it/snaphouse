@@ -9,6 +9,7 @@ import {
   pieceIdFromHash,
   galleryFolderHash,
   folderFromHash,
+  galleryRoute,
   viewerSource,
   idAfterRemoval,
   historyViewerItem,
@@ -244,4 +245,19 @@ test("a folder hash never reads as a piece, and an encoded piece id still does",
   assert.equal(pieceIdFromHash("#gallery/folder/Posters"), null);
   assert.equal(pieceIdFromHash(galleryHash("folder/x.jpg")), "folder/x.jpg");
   assert.equal(pieceIdFromHash("#gallery/Posters%2Fa.jpg"), "Posters/a.jpg");
+});
+
+test("galleryRoute: a piece hash is the viewer and never changes the folder or page", () => {
+  assert.deepEqual(galleryRoute(galleryHash("Landscapes/fog.jpg"), "Landscapes"), { kind: "piece" });
+  assert.deepEqual(galleryRoute("#art/Landscapes%2Ffog.jpg", "Abstract"), { kind: "piece" });
+});
+
+test("galleryRoute: a folder hash resets the page only for a different folder", () => {
+  assert.deepEqual(galleryRoute("#gallery/folder/Landscapes", "Landscapes"), { kind: "folder", name: "Landscapes", reset: false });
+  assert.deepEqual(galleryRoute("#gallery/folder/Posters", "Landscapes"), { kind: "folder", name: "Posters", reset: true });
+});
+
+test("galleryRoute: plain gallery is home", () => {
+  assert.deepEqual(galleryRoute("#gallery", "Landscapes"), { kind: "home" });
+  assert.deepEqual(galleryRoute("#art", "all"), { kind: "home" });
 });

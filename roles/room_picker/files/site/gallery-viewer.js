@@ -122,6 +122,22 @@ export function pieceIdFromHash(hash) {
   }
 }
 
+// What a Gallery hash asks for, given the folder the grid is filtered to. A piece
+// hash is the viewer: it leaves the folder and page alone, so Back lands on the
+// same grid. A folder hash resets the page only when it names a different folder
+// (opening the folder the page already holds, from Back or Show in library, keeps
+// its page).
+export function galleryRoute(hash, currentFilter) {
+  if (pieceIdFromHash(hash) !== null) {
+    return { kind: "piece" };
+  }
+  const name = folderFromHash(hash);
+  if (name === null) {
+    return { kind: "home" };
+  }
+  return { kind: "folder", name, reset: name !== currentFilter };
+}
+
 // Which list the viewer steps through: the grid's filtered pieces, or the whole
 // library when the shown piece is not in them (a deep link outside the filter).
 export function viewerSource(filtered, shownId) {

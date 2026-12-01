@@ -753,7 +753,7 @@ function validateTrashEntry(raw) {
 // to the allowed set (default 60); foldersEnabled keeps only non-empty strings;
 // command is { seq, action, piece, issuedAt } for a known action, else null.
 export function parseArtControl(raw) {
-  const fallback = { rotateMinutes: DEFAULT_INTERVAL, foldersEnabled: [], frames: {}, command: null };
+  const fallback = { rotateMinutes: DEFAULT_INTERVAL, foldersEnabled: [], frames: {}, perFrame: false, command: null };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return fallback;
   }
@@ -767,6 +767,9 @@ export function parseArtControl(raw) {
     rotateMinutes,
     foldersEnabled,
     frames: parseFrameEntries(raw.frames, rotateMinutes),
+    // The hub knows per-frame settings when the document has a frames map (empty
+    // until the first per-frame write); an older hub has none.
+    perFrame: Boolean(raw.frames) && typeof raw.frames === "object" && !Array.isArray(raw.frames),
     command: validateCommand(raw.command),
   };
 }

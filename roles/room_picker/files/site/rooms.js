@@ -99,12 +99,11 @@ import {
   effectiveArt,
   folderChips,
   folderRotatingFrames,
-  frameArtError,
   intervalSegments,
   nowView,
   rotatingLabel,
+  runPlan as runFramePlan,
   seedFor,
-  writePlan,
 } from "./frame-art-model.js";
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
@@ -162,6 +161,7 @@ import {
   framePickerView,
   galleryFolderHash,
   galleryHash,
+  galleryRoute,
   historyViewerItem,
   idAfterRemoval,
   pieceIdFromHash,
@@ -355,7 +355,7 @@ const els = {
 
   rooms: document.getElementById("rooms"),
 
-  library: document.getElementById("library"),
+  library: document.getElementById("folder-view"),
   galleryGridView: document.getElementById("gallery-grid-view"),
   galleryViewer: document.getElementById("gallery-viewer"),
   viewerClose: document.getElementById("viewer-close"),
@@ -386,7 +386,6 @@ const els = {
   viewerMove: document.getElementById("viewer-move"),
   viewerTrash: document.getElementById("viewer-trash"),
   viewerNote: document.getElementById("viewer-note"),
-  libraryCount: document.getElementById("library-count"),
   galleryHome: document.getElementById("gallery-home"),
   galleryFrames: document.getElementById("gallery-frames"),
   galleryFrameList: document.getElementById("gallery-frame-list"),
@@ -500,7 +499,7 @@ const state = {
   // for Gallery home; what each frame shows now; the last drawn per-frame art.
   galleryFolder: null,
   frameNow: {},
-  frameArtSig: "",
+  frameArtShown: null,
   artRefreshPending: false,
 
   // The Gallery viewer: the piece id it shows (null when closed), whether this
@@ -1556,6 +1555,7 @@ const frameArtStates = new Map();
 const frameArtWritten = new Map();
 const frameArtView = new Map();
 const frameArtRefused = new Set();
+const frameArtErrors = new Map();
 
 const sharedQueue = createAutosave({
   write: writeSharedSettings,
@@ -1883,28 +1883,40 @@ async function writeFrameQuiet(frame, obj) {
 // own key. A folder removed since the page last read the library comes back 404:
 // the hub's sentence is shown, the library is read again, and the rest go on.
 async function writeFrameArt(frame, obj) {
-  const plan = writePlan(frameArtWritten.get(frame) || {}, obj, frame, controlLegacy());
   frameArtRefused.delete(frame);
-  let reread = false;
-  for (const step of plan) {
-    const result = await postApi(step.path, step.body);
-    if (!result.ok) {
-      const failure = frameArtError(result);
-      showFieldError(els.frameArtError, failure.message);
-      if (!failure.reread) {
-        throw new Error(failure.message);
-      }
-      frameArtRefused.add(frame);
-      reread = true;
-    }
-    frameArtWritten.set(frame, { ...(frameArtWritten.get(frame) || {}), [step.key]: obj[step.key] });
+  const out = await runFramePlan(frameArtWritten.get(frame) || {}, obj, frame, !(state.artControl && state.artControl.perFrame), postApi);
+  frameArtWritten.set(frame, out.written);
+  const message = out.failed || out.refused;
+  setFrameArtError(frame, message);
+  if (out.rereadFrames) {
+    refreshFrameControl();
   }
-  if (!reread) {
-    clearFieldError(els.frameArtError);
+  if (out.failed) {
+    throw new Error(out.failed);
+  }
+  if (out.refused) {
+    frameArtRefused.add(frame);
   }
   refreshArt();
   refreshFrame();
   refreshLibrary();
+}
+
+// The hub's sentence for a frame's last refused write, shown only while that
+// frame is the chosen one.
+function setFrameArtError(frame, message) {
+  if (message) {
+    frameArtErrors.set(frame, message);
+  } else {
+    frameArtErrors.delete(frame);
+  }
+  if (frame === state.selectedFrame) {
+    if (message) {
+      showFieldError(els.frameArtError, message);
+    } else {
+      clearFieldError(els.frameArtError);
+    }
+  }
 }
 
 async function toggleKeepShowing() {
@@ -2831,15 +2843,6 @@ function renderLibrary() {
 
   renderFrameArt();
 
-  // The library count, in plain words.
-  const total = index.pieces.length;
-  if (total === 0) {
-    els.libraryCount.textContent = "No pictures yet";
-  } else {
-    const noun = total === 1 ? "picture" : "pictures";
-    els.libraryCount.textContent = `${total} ${noun}`;
-  }
-
   const folderNames = index.folders.map((f) => f.name);
   const writableNames = index.folders.filter((f) => !isReadOnlyFolder(f)).map((f) => f.name);
   const syncView = enteSyncView(index, Date.now());
@@ -2908,39 +2911,70 @@ function renderFrameArt() {
     ? `Each frame rotates its own folders. Changes apply to ${row.label} only.`
     : "Choose which folders rotate and how often.";
 
-  const chips = folderChips(index, control, frame).map((chip) => ({ ...chip, on: view[`folder:${chip.name}`] === true }));
-  const sig = JSON.stringify([frame, chips, view.rotate_minutes]);
-  if (sig === state.frameArtSig) {
-    return;
+  if (state.frameArtShown !== frame) {
+    // Another frame's group: its own save status, Retry and error, not the last one's.
+    state.frameArtShown = frame;
+    const queue = frameArtQueue(frame);
+    const queueState = frameArtStates.get(frame) || "idle";
+    showSaveStatus("rotation", queueState === "saved" && frameArtRefused.has(frame) ? "idle" : queueState, () => queue.retry());
+    const message = frameArtErrors.get(frame);
+    if (message) {
+      showFieldError(els.frameArtError, message);
+    } else {
+      clearFieldError(els.frameArtError);
+    }
   }
-  state.frameArtSig = sig;
 
+  const chips = folderChips(index, control, frame).map((chip) => ({ ...chip, on: view[`folder:${chip.name}`] === true }));
   const enabled = new Set(chips.filter((chip) => chip.on).map((chip) => chip.name));
   const summary = rotationSummary(index, { foldersEnabled: [...enabled] });
   els.artRotationSummary.textContent = summary.text;
   els.artRotationSummary.classList.toggle("empty", summary.empty);
 
-  els.artFolderChips.replaceChildren();
-  for (const chip of chips) {
-    const el = document.createElement("button");
-    el.className = "chip";
-    el.type = "button";
-    el.setAttribute("aria-pressed", chip.on ? "true" : "false");
-    el.classList.toggle("on", chip.on);
-    el.textContent = chip.label;
-    el.addEventListener("click", () => editFrameArt({ [`folder:${chip.name}`]: !chip.on }));
-    els.artFolderChips.append(el);
-  }
+  // Patched in place, never rebuilt, so the button that has focus keeps it.
+  patchToggles(
+    els.artFolderChips,
+    chips.map((chip) => ({ key: chip.name, label: chip.label, on: chip.on })),
+    "chip",
+    (key) => editFrameArt({ [`folder:${key}`]: !(frameArtView.get(state.selectedFrame) || {})[`folder:${key}`] })
+  );
+  patchToggles(
+    els.artInterval,
+    intervalSegments(view.rotate_minutes).map((seg) => ({ key: String(seg.minutes), label: seg.label, on: seg.on })),
+    "seg-btn",
+    (key) => editFrameArt({ rotate_minutes: Number(key) })
+  );
+}
 
-  els.artInterval.replaceChildren();
-  for (const seg of intervalSegments(view.rotate_minutes)) {
-    const el = document.createElement("button");
-    el.className = "seg-btn";
-    el.type = "button";
-    el.setAttribute("aria-pressed", seg.on ? "true" : "false");
-    el.textContent = seg.label;
-    el.addEventListener("click", () => editFrameArt({ rotate_minutes: seg.minutes }));
-    els.artInterval.append(el);
+// Keep a row of toggle buttons in step with `items` ({ key, label, on }) by
+// updating the buttons that exist, adding the missing ones and removing the
+// extra ones; a button is never replaced, so focus and hover survive a tap.
+function patchToggles(container, items, className, onToggle) {
+  const existing = new Map([...container.children].map((el) => [el.dataset.key, el]));
+  let previous = null;
+  for (const item of items) {
+    let el = existing.get(item.key);
+    if (!el) {
+      el = document.createElement("button");
+      el.type = "button";
+      el.className = className;
+      el.dataset.key = item.key;
+      el.addEventListener("click", () => onToggle(el.dataset.key));
+    }
+    existing.delete(item.key);
+    el.setAttribute("aria-pressed", item.on ? "true" : "false");
+    el.classList.toggle("on", item.on);
+    if (el.textContent !== item.label) {
+      el.textContent = item.label;
+    }
+    const expected = previous ? previous.nextElementSibling : container.firstElementChild;
+    if (el !== expected) {
+      container.insertBefore(el, expected);
+    }
+    previous = el;
+  }
+  for (const extra of existing.values()) {
+    extra.remove();
   }
 }
 
@@ -2949,7 +2983,12 @@ function renderFrameArt() {
 // home so a stale link never shows an empty grid. A piece hash (the viewer)
 // leaves the filter as it was, so Back lands on the same grid.
 function syncGalleryFolder() {
-  let folder = state.screen === "gallery" ? folderFromHash(window.location.hash) : null;
+  const route = state.screen === "gallery" ? galleryRoute(window.location.hash, state.artFilter) : { kind: "home" };
+  if (route.kind === "piece") {
+    // The viewer is open: the folder and page stay as they were, so Back lands on them.
+    return;
+  }
+  let folder = route.kind === "folder" ? route.name : null;
   if (folder !== null && state.artIndex && !state.artIndex.folders.some((f) => f.name === folder)) {
     history.replaceState(null, "", "#gallery");
     folder = null;
@@ -2957,11 +2996,18 @@ function syncGalleryFolder() {
   if (folder === state.galleryFolder) {
     return;
   }
+  const entering = state.galleryFolder === null;
   state.galleryFolder = folder;
   if (folder !== null) {
-    state.artFilter = folder;
-    state.libPage = 0;
-    window.scrollTo({ top: 0, behavior: "auto" });
+    if (route.reset) {
+      state.artFilter = folder;
+      state.libPage = 0;
+    }
+    // A folder the page already holds (Back from the viewer, Show in library)
+    // keeps its page; opening it from Gallery home starts at the top.
+    if (entering) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
   }
   renderLibraryGrid();
   renderFolderHeader();
@@ -3120,7 +3166,7 @@ function galleryFolderRow({ folder, frames }) {
   link.href = galleryFolderHash(folder.name);
   const name = document.createElement("span");
   name.className = "g-folder-name";
-  name.textContent = folderDisplayName(folder);
+  name.append(strokeIcon("M3 7h6l2 2h10v10H3z"), document.createTextNode(folderDisplayName(folder)));
   const meta = document.createElement("span");
   meta.className = "g-folder-meta";
   const count = document.createElement("span");

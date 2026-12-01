@@ -240,8 +240,9 @@ Settings.
 The room-picker page has no drawer. A `<nav aria-label="Pages">` of tabs
 (Listen, Frame, Gallery, Climate, Garage, Litter, Settings) is fixed to the bottom on a phone
 and becomes a vertical left rail in the 800x480 kiosk media query. The URL hash
-is the screen: `#listen` (home), `#frame` and `#frame/<id>`, `#gallery`,
-`#climate`, `#garage`, `#litter`, `#settings`. `#art` and `#art/...` are aliases of `#gallery`. The
+is the screen: `#listen` (home), `#frame` and `#frame/<id>`, `#gallery`, `#gallery/folder/<name>`
+(one folder's grid) and `#gallery/<id>` (the viewer),
+`#climate`, `#garage`, `#litter`, `#settings`. `#art` and `#art/...` (including `#art/folder/<name>`) are aliases of `#gallery`. The
 rules are pure in `nav-model.js` (`resolveScreen`, `visibleTabs`,
 `frameTabVisible`, tests in `tests/js/nav-model.test.js`); `rooms.js` applies
 them on load and on `hashchange`, and rewrites the hash with `replaceState`
@@ -459,21 +460,27 @@ from the mirrors the Frame tab already polls, and the other frames' history is r
 pass only while Gallery shows (`refreshFrame`). A folder row opens that folder's grid at
 `#gallery/folder/<encoded name>` (`galleryFolderHash`, `folderFromHash` in `gallery-viewer.js`; a piece
 hash encodes its id as one segment, so it never reads as a folder; a folder that is gone falls back to
-`#gallery`). The folder view has Back to Gallery, the folder name, a "Rotating on Bedroom and Office"
-line and the grid with its pager; upload, Manage folders and the trash sit on Gallery home. The old
+`#gallery`). `galleryRoute` decides what a Gallery hash means: a piece hash (the viewer) leaves the folder
+and page alone so Back lands on the same page at the same scroll, and a folder hash resets the page only for
+a different folder (Show in library keeps the piece's page). The folder view has Back to Gallery and the
+folder name above its card, then a "Rotating on Bedroom and Office" line and the grid with its pager; upload, Manage folders and the trash sit on Gallery home. The old
 folder select is gone.
 
-The Frame tab's art group ("<Frame> art") sets the chosen frame's folders (chips, Ente albums
+The Frame tab's art card ("<Frame> art", its own card after the mirror controls) sets the chosen frame's folders (chips, Ente albums
 included) and "Change picture every" (all eight intervals as a segmented control). The rules are pure
 in `frame-art-model.js` (`effectiveArt`, `folderChips`, `seedFor`, `writePlan`, `nowView`,
 `frameArtError`, tests in `tests/js/frame-art-model.test.js`); `rooms.js` only draws and wires.
-`parseArtControl` reads `frames` (empty on an old hub, so every frame shows the shared values) and
+`parseArtControl` reads `frames` and `perFrame` (true when the document has a `frames` key; an older hub has none,
+so every frame shows the shared values) and
 `parseArtIndex` reads `folders[].frames`. One autosave queue per frame; a chip or interval writes at
 once as `POST /api/art/folder/enable` `{frame, name, enabled}` or `POST /api/art/settings`
 `{frame, rotate_minutes}`, only the changed key, so the hub seeds the frame's entry on the first write.
-On the old single-frame contract the same requests go out without `frame` (shared settings). A queue
+When `perFrame` is false the same requests go out without `frame` (shared settings). Chips and segments are
+patched in place (`patchToggles`), so a tap never drops keyboard focus; the save status, Retry and the hub's
+sentence follow the chosen frame. A queue
 that is pending, saving or failed is skipped by renders and polls. A 404 (a folder removed meanwhile)
-shows the hub's own sentence, reads the library again and drops that key. Per-frame art settings are
+on a folder switch shows the hub's own sentence, reads the library again and drops that key; a 404 on the
+settings write (an unknown frame) is a failure with Retry and re-reads the frame list (`runPlan`). Per-frame art settings are
 phone and desktop only; the wall panel's Gallery is unchanged.
 
 ## Gallery grid and viewer
