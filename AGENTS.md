@@ -1187,8 +1187,8 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
 - **Fetching.** `icscal.check_link` accepts only `https` links whose host is exactly `calendar.google.com`
   or `calendar.proton.me` (port 443, no userinfo); a stored link is re-checked on every load. At most 3
   redirects, each re-checked against the same two hosts; no cookies; User-Agent naming the public repo;
-  10 s total deadline over connect, headers and body (a watchdog shuts the socket down and each read gets only
-  the time left, so a drip feed ends at the deadline); 2 MB body cap. Every 5 minutes per calendar, staggered by 20 s, with backoff
+  10 s total deadline over DNS, connect (shared across the resolved addresses), TLS, headers and body (a
+  watchdog shuts the socket down and each read gets only the time left, so a drip feed ends at the deadline); 2 MB body cap. Every 5 minutes per calendar, staggered by 20 s, with backoff
   (60 s doubling to 300 s) after a failure; the last good parse is kept and the calendar is flagged `stale`
   after 30 minutes without a good fetch. One calendar failing never delays another or blanks the document.
 - **Parser caps.** `icscal.parse_calendar` never raises: 2 MB, 5000 events, 200 occurrences per rule,
@@ -1196,14 +1196,20 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
   examined (every candidate day in a period, BYSETPOS and BYMONTH included): each rule gets its own
   `EVENT_BUDGET` (20000 steps) inside a calendar-wide `STEP_BUDGET` (400000), and a rule that starts after
   that is spent still gets a small `FLOOR_BUDGET`, so a hostile rule cannot starve the events after it
-  (`ParsedCalendar.steps` reports the work done). A rule that runs out of budget shows the occurrences found
-  so far; DTSTART is always the first occurrence and counts toward COUNT, whether or not the rule would pick
+  (`ParsedCalendar.steps` reports the work done, `truncated` says a rule ran out and the poll logs
+  `budget=hit`). A rule line over `MAX_RULE_CHARS` (2000) is unsupported, BYDAY, BYMONTHDAY, BYMONTH and
+  BYSETPOS are reduced to their distinct values, their sets are built once per rule and the BYSETPOS length
+  is charged every period. A COUNT rule with no BY filters jumps to the window arithmetically. The line scan
+  keeps reading past 5000 events (within `SCAN_DEADLINE_S`) but stores only an event that carries a rule or
+  a RECURRENCE-ID, or whose dates reach the window (at most 5000 of each kind), so a calendar full of old
+  one-offs never hides today's events. A rule that runs out of budget shows the occurrences found so far; DTSTART is always the first occurrence and counts toward COUNT, whether or not the rule would pick
   it (RFC 5545). It reads only today and tomorrow in the house zone (`/etc/localtime`). Unsupported rule
   parts leave the first instance only; `RDATE` is ignored. Calendar colors come from
   `X-APPLE-CALENDAR-COLOR` or `COLOR`, with an owner override (`color_source`). At most 6 calendars: one
   number, `boardspec.CALENDARS_MAX`, which `boards.MAX_CALENDARS` reuses (ids are never reused, so a board
-  may name a removed id; readers ignore ids that are not linked). The duplicate check and the store happen
-  under one lock, so two requests for one link store it once.
+  may name a removed id; readers ignore ids that are not linked). The duplicate check compares a normalized form (host case, trailing slash and query order do not
+  matter; it never logs or returns a link) and runs with the store under one lock, so two requests for one
+  link store it once.
 - **The document.** `boarddata.build_document` has one builder per block (`BUILDERS`); a failing builder
   blanks only its own block. Indoor, garage and litter are copied (tile fields only, no cat names or
   weights) from homebody's own `homebody.json`, read from disk and re-read when its mtime changes (polled

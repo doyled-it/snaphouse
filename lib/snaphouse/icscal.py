@@ -27,6 +27,7 @@ import calendar
 import http.client
 import re
 import socket
+import ssl
 import threading
 import time
 import unicodedata
@@ -54,6 +55,10 @@ EVENT_BUDGET = 20_000
 #: What a rule still gets once the calendar-wide budget is gone, so an ordinary rule
 #: after a hostile one keeps working. At most MAX_EVENTS of these, so the total is bounded.
 FLOOR_BUDGET = 200
+#: A longer RRULE value is treated as unsupported (a real rule is a few dozen characters).
+MAX_RULE_CHARS = 2000
+#: The line scan stops after this long and keeps what it has found.
+SCAN_DEADLINE_S = 5.0
 _MAX_DEPTH = 8
 _MAX_INTERVAL = 1_000_000
 
@@ -84,6 +89,7 @@ class ParsedCalendar:
     color: Optional[str] = None  # "#rrggbb" or None
     valid: bool = False  # looked like an iCalendar at all
     steps: int = 0  # expansion work spent (bounded by STEP_BUDGET)
+    truncated: bool = False  # some rule ran out of budget and shows only what it found
 
 
 class LinkRefused(ValueError):
@@ -140,6 +146,72 @@ def check_link(link: object) -> str:
 Getter = Callable[[str, float, int], Tuple[int, Dict[str, str], bytes]]
 
 
+def _resolve(host: str, port: int, remaining: float):
+    """getaddrinfo, abandoned (not waited for) when ``remaining`` seconds pass."""
+    box: Dict[str, object] = {}
+
+    def work() -> None:
+        try:
+            box["r"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            box["e"] = exc
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(max(0.05, remaining))
+    if thread.is_alive():
+        raise TimeoutError("dns")
+    if "e" in box:
+        raise box["e"]  # type: ignore[misc]
+    return box["r"]
+
+
+_REAL_HTTPS = http.client.HTTPSConnection
+
+
+class _DeadlineConnection(_REAL_HTTPS):  # type: ignore[misc,valid-type]
+    """An HTTPS connection whose connect phase shares one deadline across addresses."""
+
+    def __init__(self, host: str, timeout: float, deadline: float) -> None:
+        super().__init__(host, timeout=timeout)
+        self._deadline = deadline
+        self.pending: Optional[socket.socket] = None
+        self._ssl = ssl.create_default_context()
+
+    def connect(self) -> None:
+        infos = _resolve(self.host, self.port, self._deadline - time.monotonic())
+        last: Optional[BaseException] = None
+        sock: Optional[socket.socket] = None
+        for index, (family, kind, proto, _canon, addr) in enumerate(infos):
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("deadline")
+            share = min(remaining, max(0.2, remaining / (len(infos) - index)))
+            candidate = socket.socket(family, kind, proto)
+            self.pending = candidate
+            candidate.settimeout(share)
+            try:
+                candidate.connect(addr)
+            except OSError as exc:
+                candidate.close()
+                self.pending = None
+                last = exc
+                continue
+            sock = candidate
+            break
+        if sock is None:
+            raise last if isinstance(last, OSError) else OSError("no address")
+        sock.settimeout(max(0.05, self._deadline - time.monotonic()))
+        self.sock = self._ssl.wrap_socket(sock, server_hostname=self.host)
+        self.pending = None
+
+
+def _new_connection(host: str, timeout: float, deadline: float):
+    if http.client.HTTPSConnection is _REAL_HTTPS:
+        return _DeadlineConnection(host, timeout, deadline)
+    return http.client.HTTPSConnection(host, timeout=timeout)
+
+
 def http_get(url: str, timeout: float, max_bytes: int) -> Tuple[int, Dict[str, str], bytes]:
     """One HTTPS GET with no redirects and no cookies. Reads at most max_bytes + 1.
 
@@ -153,16 +225,16 @@ def http_get(url: str, timeout: float, max_bytes: int) -> Tuple[int, Dict[str, s
         path += "?" + parts.query
     deadline = time.monotonic() + timeout
     expired = threading.Event()
-    conn = http.client.HTTPSConnection(parts.hostname, timeout=timeout)
+    conn = _new_connection(parts.hostname, timeout, deadline)
 
     def abort() -> None:
         expired.set()
-        sock = getattr(conn, "sock", None)
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        for sock in (getattr(conn, "sock", None), getattr(conn, "pending", None)):
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
     def check() -> None:
         if expired.is_set() or time.monotonic() > deadline:
@@ -452,10 +524,12 @@ class _Rule:
     bymonth: List[int] = field(default_factory=list)
     bysetpos: List[int] = field(default_factory=list)
     wkst: int = 0
+    wds: frozenset = frozenset()  # distinct weekdays of byday
+    mdays: frozenset = frozenset()  # distinct bymonthday values
 
 
 def _ints(text: str, lo: int, hi: int) -> List[int]:
-    out = [int(x) for x in text.split(",") if x.strip()]
+    out = sorted({int(x) for x in text.split(",") if x.strip()})
     if any(v == 0 or v < lo or v > hi for v in out):
         raise ValueError("range")
     return out
@@ -463,6 +537,8 @@ def _ints(text: str, lo: int, hi: int) -> List[int]:
 
 def _parse_rule(value: str) -> Optional[_Rule]:
     """The supported rule, or None when it is malformed or uses unsupported parts."""
+    if len(value) > MAX_RULE_CHARS:
+        return None
     try:
         parts: Dict[str, str] = {}
         for piece in value.split(";"):
@@ -485,11 +561,14 @@ def _parse_rule(value: str) -> Optional[_Rule]:
             ordinal = int(m.group(1)) if m.group(1) else None
             if ordinal is not None and (ordinal == 0 or abs(ordinal) > 53):
                 return None
-            rule.byday.append((ordinal, _WD[m.group(2)]))
+            if (ordinal, _WD[m.group(2)]) not in rule.byday:
+                rule.byday.append((ordinal, _WD[m.group(2)]))
         rule.bymonthday = _ints(parts.get("BYMONTHDAY", ""), -31, 31)
         rule.bymonth = _ints(parts.get("BYMONTH", ""), 1, 12)
         rule.bysetpos = _ints(parts.get("BYSETPOS", ""), -366, 366)
         rule.wkst = _WD.get(parts.get("WKST", "MO").upper(), 0)
+        rule.wds = frozenset(wd for _, wd in rule.byday)
+        rule.mdays = frozenset(rule.bymonthday)
         return rule
     except (ValueError, OverflowError):
         return None
@@ -501,6 +580,7 @@ class _Budget:
     def __init__(self, steps: int) -> None:
         self.left = steps
         self.used = 0
+        self.hit = False  # some rule ran out of budget
 
 
 class _Sub:
@@ -557,26 +637,32 @@ def _month_days(rule: _Rule, year: int, month: int, start: date, sub: _Sub) -> L
     return sorted(days)
 
 
+def _monthday_ok(rule: _Rule, day: date) -> bool:
+    if day.day in rule.mdays:
+        return True
+    return (day.day - calendar.monthrange(day.year, day.month)[1] - 1) in rule.mdays
+
+
 def _period_dates(rule: _Rule, start: date, k: int, sub: _Sub) -> Tuple[date, List[date]]:
     """The first day of period ``k`` and its sorted candidate dates."""
     n = k * rule.interval
     if rule.freq == "DAILY":
         day = start + timedelta(days=n)
         ok = (
-            (not rule.byday or day.weekday() in {wd for _, wd in rule.byday})
-            and (not rule.bymonthday or day.day in {d if d > 0 else calendar.monthrange(day.year, day.month)[1] + d + 1 for d in rule.bymonthday})
+            (not rule.byday or day.weekday() in rule.wds)
+            and (not rule.bymonthday or _monthday_ok(rule, day))
             and (not rule.bymonth or day.month in rule.bymonth)
         )
         return day, [day] if ok else []
     if rule.freq == "WEEKLY":
         first = _week_start(start, rule.wkst) + timedelta(weeks=n)
-        wds = {wd for _, wd in rule.byday} or {start.weekday()}
+        wds = rule.wds or {start.weekday()}
         days = [first + timedelta(days=i) for i in range(7)]
         out = [
             d for d in days
             if d.weekday() in wds
             and (not rule.bymonth or d.month in rule.bymonth)
-            and (not rule.bymonthday or d.day in {x if x > 0 else calendar.monthrange(d.year, d.month)[1] + x + 1 for x in rule.bymonthday})
+            and (not rule.bymonthday or _monthday_ok(rule, d))
         ]
         return first, out
     if rule.freq == "MONTHLY":
@@ -612,6 +698,17 @@ def _fast_forward(rule: _Rule, start: date, target: date) -> int:
     return max(0, steps // rule.interval - 1)
 
 
+def _one_per_period(rule: _Rule, start: date) -> bool:
+    """True when each period of the rule yields exactly one date (no filters, no gaps)."""
+    if rule.byday or rule.bymonthday or rule.bymonth or rule.bysetpos:
+        return False
+    if rule.freq == "MONTHLY":
+        return start.day <= 28
+    if rule.freq == "YEARLY":
+        return not (start.month == 2 and start.day == 29)
+    return True
+
+
 def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lookback: int, sub: _Sub):
     """Naive local start datetimes of a rule, ascending.
 
@@ -626,12 +723,17 @@ def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lo
     if rule.count is not None and seen >= rule.count:
         return
     k = 0
+    target = win_start - timedelta(days=lookback)
     if rule.count is None:
-        k = _fast_forward(rule, start_date, win_start - timedelta(days=lookback))
+        k = _fast_forward(rule, start_date, target)
+    elif _one_per_period(rule, start_date):
+        # Every period holds exactly one occurrence, so the k periods skipped hold k of them.
+        k = _fast_forward(rule, start_date, target)
+        seen = max(1, k)
     limit = win_end + timedelta(days=2)
     try:
         while sub.ok:
-            sub.spend(1)
+            sub.spend(1 + len(rule.bysetpos))
             first, days = _period_dates(rule, start_date, k, sub)
             if rule.bysetpos and days:
                 picked = []
@@ -651,6 +753,7 @@ def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lo
             if first > limit:
                 return
             k += 1
+        sub.parent.hit = True
     except (OverflowError, ValueError):
         return
 
@@ -768,16 +871,58 @@ def _is_cancelled(raw: _Raw) -> bool:
     return status is not None and status[1].strip().upper() == "CANCELLED"
 
 
-def _scan(text: str):
-    """Walk the lines once: raw VEVENTs, the calendar-level color and validity."""
+def _day(value: str) -> Optional[date]:
+    m = re.match(r"^\s*(\d{4})(\d{2})(\d{2})", value)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _touches(props: Dict[str, List[Tuple[Dict[str, str], str]]], lo: date, hi: date) -> Tuple[bool, bool]:
+    """``(can matter, is a recurring or override master)`` for a raw VEVENT.
+
+    A one-off matters only when its dates reach the window (with a margin for zones);
+    anything with a rule or a RECURRENCE-ID always matters.
+    """
+    if "RRULE" in props or "RECURRENCE-ID" in props or "RDATE" in props:
+        return True, True
+    got = props.get("DTSTART")
+    start = _day(got[0][1]) if got else None
+    if start is None:
+        return False, False
+    end = start
+    try:
+        if "DTEND" in props:
+            end = _day(props["DTEND"][0][1]) or start
+        elif "DURATION" in props:
+            end = start + _parse_duration(props["DURATION"][0][1]) + timedelta(days=1)
+    except (ValueError, OverflowError):
+        end = start
+    return (start <= hi and end >= lo), False
+
+
+def _scan(text: str, lo: date, hi: date):
+    """Walk the lines once: raw VEVENTs that can matter, the calendar color and validity.
+
+    Every line is read (within SCAN_DEADLINE_S) but only an event that can reach the
+    window, or carries a rule, is kept, and at most MAX_EVENTS of each kind. A long-lived
+    calendar full of old one-offs therefore never hides today's events.
+    """
     stack: List[str] = []
     overflow = 0
     valid = False
     apple: Optional[str] = None
     plain: Optional[str] = None
-    events: List[_Raw] = []
+    singles: List[_Raw] = []
+    masters: List[_Raw] = []
     current: Optional[Dict[str, List[Tuple[Dict[str, str], str]]]] = None
-    for line in _unfold(text):
+    deadline = time.monotonic() + SCAN_DEADLINE_S
+    for index, line in enumerate(_unfold(text)):
+        if index % 500 == 0 and time.monotonic() > deadline:
+            break
         parsed = _content_line(line)
         if parsed is None:
             continue
@@ -790,8 +935,6 @@ def _scan(text: str):
             if comp == "VCALENDAR" and not stack:
                 valid = True
             if comp == "VEVENT" and stack == ["VCALENDAR"]:
-                if len(events) >= MAX_EVENTS:
-                    break
                 current = {}
             stack.append(comp)
             continue
@@ -804,8 +947,11 @@ def _scan(text: str):
                 while stack and stack.pop() != comp:
                     pass
                 if comp == "VEVENT" and current is not None:
-                    uid = current.get("UID", [({}, "")])[0][1].strip()
-                    events.append(_Raw(uid, current))
+                    matters, is_master = _touches(current, lo, hi)
+                    bucket = masters if is_master else singles
+                    if matters and len(bucket) < MAX_EVENTS:
+                        uid = current.get("UID", [({}, "")])[0][1].strip()
+                        bucket.append(_Raw(uid, current))
                     current = None
             continue
         if overflow:
@@ -817,7 +963,7 @@ def _scan(text: str):
                 apple = parse_color(value)
             elif name == "COLOR" and plain is None:
                 plain = parse_color(value)
-    return valid, apple or plain, events
+    return valid, apple or plain, singles + masters
 
 
 def _recurrence_key(raw: _Raw, house: tzinfo) -> Optional[object]:
@@ -843,11 +989,11 @@ def _parse(data: object, now: datetime, tz: tzinfo) -> ParsedCalendar:
     else:
         return ParsedCalendar()
     text = text.lstrip("﻿")
-    valid, color, raws = _scan(text)
     local_now = now.astimezone(tz)
     today = local_now.date()
     win_start = datetime.combine(today, dtime(0), tzinfo=tz)
     win_end = datetime.combine(today + timedelta(days=2), dtime(0), tzinfo=tz)
+    valid, color, raws = _scan(text, today - timedelta(days=2), today + timedelta(days=4))
 
     overrides: Dict[str, List[object]] = {}
     for raw in raws:
@@ -868,7 +1014,7 @@ def _parse(data: object, now: datetime, tz: tzinfo) -> ParsedCalendar:
         if len(found) >= MAX_EVENTS:
             break
     found.sort(key=lambda e: (_utc(e.start), e.title))
-    return ParsedCalendar(found[:MAX_EVENTS], color, valid, budget.used)
+    return ParsedCalendar(found[:MAX_EVENTS], color, valid, budget.used, budget.hit)
 
 
 def parse_calendar(data: object, *, now: datetime, tz: tzinfo) -> ParsedCalendar:

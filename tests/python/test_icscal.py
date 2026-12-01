@@ -658,3 +658,125 @@ def test_fetch_reports_a_drip_as_a_timeout(monkeypatch):
         icscal.fetch(GOOD, timeout=0.6)
     assert exc.value.code == "timeout"
     assert time.monotonic() - started < 2.5
+
+
+# --------------------------------------------------------------------------- #
+# fix round 2: token lists, the raw event cap, connect budget, COUNT jump
+# --------------------------------------------------------------------------- #
+
+
+def _big_rule_event(rule: str, extra: str = "") -> str:
+    return f"UID:big\nDTSTART:20000101T090000\nDTEND:20000101T093000\n{extra}RRULE:{rule}\nSUMMARY:Big"
+
+
+@pytest.mark.parametrize(
+    "rule, extra",
+    [
+        ("FREQ=DAILY;COUNT=99999999;BYDAY=" + ",".join(["MO"] * 250_000), ""),
+        ("FREQ=WEEKLY;COUNT=99999999;BYMONTHDAY=" + ",".join(["1"] * 250_000), ""),
+        ("FREQ=MONTHLY;COUNT=99999999;BYMONTHDAY=1,2,3;BYSETPOS=" + ",".join(["1"] * 200_000), ""),
+        ("FREQ=DAILY;BYDAY=" + ",".join(["MO"] * 250_000), "DURATION:P399D\n"),
+    ],
+)
+def test_huge_repeated_token_lists_cost_almost_nothing(rule, extra):
+    text = cal(_big_rule_event(rule, extra), "UID:ok\nDTSTART:20260308T130000\nDTEND:20260308T140000\nRRULE:FREQ=DAILY\nSUMMARY:Ordinary")
+    started = time.monotonic()
+    parsed = run(text)
+    assert time.monotonic() - started < 1.5
+    assert [e.title for e in parsed.events].count("Ordinary") == 2
+
+
+def test_rule_token_lists_are_reduced_to_distinct_values():
+    rule = icscal._parse_rule("FREQ=WEEKLY;BYDAY=MO,MO,TU,MO;BYMONTH=3,3;BYMONTHDAY=1,1,2;BYSETPOS=1,1")
+    assert [wd for _, wd in rule.byday] == [0, 1]
+    assert rule.bymonth == [3] and rule.bymonthday == [1, 2] and rule.bysetpos == [1]
+
+
+def test_an_overlong_rule_line_is_dropped_to_the_first_instance():
+    assert icscal._parse_rule("FREQ=DAILY;BYDAY=" + ",".join(["MO"] * 5000)) is None
+
+
+def test_setpos_list_length_is_charged_every_period(monkeypatch):
+    monkeypatch.setattr(icscal, "EVENT_BUDGET", 2000)
+    rule = "FREQ=DAILY;COUNT=99999;BYSETPOS=" + ",".join(str(i) for i in range(1, 401))
+    parsed = run(cal(_big_rule_event(rule)))
+    assert parsed.steps <= 2000 + 5
+
+
+def test_thousands_of_old_events_never_hide_todays():
+    old = ("BEGIN:VEVENT\r\nUID:o{i}\r\nDTSTART:20150101T090000\r\nDTEND:20150101T100000\r\n"
+           "SUMMARY:Old\r\nEND:VEVENT\r\n")
+    today = "BEGIN:VEVENT\r\nUID:t\r\nDTSTART:20260308T130000\r\nDTEND:20260308T140000\r\nSUMMARY:Today\r\nEND:VEVENT\r\n"
+    weekly = ("BEGIN:VEVENT\r\nUID:w\r\nDTSTART:20240101T080000\r\nDTEND:20240101T090000\r\n"
+              "RRULE:FREQ=DAILY\r\nSUMMARY:Daily\r\nEND:VEVENT\r\n")
+    text = ("BEGIN:VCALENDAR\r\n" + "".join(old.format(i=i) for i in range(icscal.MAX_EVENTS + 1000))
+            + today + weekly + "END:VCALENDAR\r\n")
+    titles = [e.title for e in run(text).events]
+    assert "Today" in titles and titles.count("Daily") == 2
+    assert "Old" not in titles
+
+
+def test_the_scan_has_a_time_budget_and_never_raises(monkeypatch):
+    monkeypatch.setattr(icscal, "SCAN_DEADLINE_S", 0.0)
+    parsed = run(cal("UID:a\nDTSTART:20260308T090000\nDTEND:20260308T100000\nSUMMARY:E"))
+    assert isinstance(parsed.events, list)
+
+
+def test_a_rule_that_hits_its_budget_is_flagged(monkeypatch):
+    monkeypatch.setattr(icscal, "EVENT_BUDGET", 50)
+    rule = "FREQ=DAILY;COUNT=99999;BYDAY=MO,TU,WE,TH,FR,SA,SU"
+    assert run(cal(_big_rule_event(rule))).truncated is True
+    assert run(cal("UID:a\nDTSTART:20260308T090000\nDTEND:20260308T100000\nSUMMARY:E")).truncated is False
+
+
+def test_count_series_without_filters_jump_to_the_window():
+    series = ("UID:s{i}\nDTSTART:20150101T090000\nDTEND:20150101T093000\n"
+              "RRULE:FREQ={f};COUNT={n}\nSUMMARY:Series{i}")
+    evs = [series.format(i=i, f="DAILY", n=5000) for i in range(300)]
+    parsed = run(cal(*evs))
+    assert len({e.title for e in parsed.events}) == 300
+    assert parsed.steps < 20_000 and not parsed.truncated
+    # COUNT that ended before the window shows nothing, and one exactly spanning it still does.
+    ended = series.format(i=0, f="DAILY", n=3000)
+    assert run(cal(ended)).events == []
+    # 2015-01-01 plus 4084 days is 2026-03-08, so the 4085th occurrence is the last one in the window.
+    assert run(cal(series.format(i=0, f="DAILY", n=4084))).events == []
+    assert [e.start.day for e in run(cal(series.format(i=0, f="DAILY", n=4085))).events] == [8]
+    for freq, n_hit in (("WEEKLY", 584), ("MONTHLY", 135)):
+        ev = series.format(i=0, f=freq, n=n_hit + 3)
+        assert run(cal(ev)).steps < 100
+
+
+def test_connect_time_is_shared_across_addresses(monkeypatch):
+    class Dead:
+        def __init__(self, *a, **kw):
+            self.t = None
+
+        def settimeout(self, t):
+            self.t = t
+
+        def connect(self, addr):
+            time.sleep(self.t)
+            raise socket.timeout("blackholed")
+
+        def close(self):
+            pass
+
+        def shutdown(self, how):
+            pass
+
+    infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.%d" % i, 443)) for i in (1, 2, 3)]
+    monkeypatch.setattr(icscal, "_resolve", lambda host, port, remaining: infos)
+    monkeypatch.setattr(icscal.socket, "socket", Dead)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        icscal.http_get(GOOD, 1.0, icscal.MAX_BODY_BYTES)
+    assert time.monotonic() - started < 1.6
+
+
+def test_dns_resolution_is_bounded_by_the_deadline(monkeypatch):
+    monkeypatch.setattr(icscal.socket, "getaddrinfo", lambda *a, **kw: time.sleep(5))
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        icscal.http_get(GOOD, 0.5, icscal.MAX_BODY_BYTES)
+    assert time.monotonic() - started < 1.5

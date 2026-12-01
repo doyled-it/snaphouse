@@ -30,6 +30,7 @@ import re
 import sys
 import tempfile
 import threading
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone, tzinfo
 from http import HTTPStatus
@@ -69,6 +70,18 @@ class ApiError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+def _same_calendar(a: str, b: str) -> bool:
+    """True when two links name one calendar: host case, a trailing slash and query order
+    do not matter. Pure comparison; it never logs or returns either link."""
+
+    def key(link: str):
+        parts = urllib.parse.urlsplit(link.strip())
+        return ((parts.hostname or "").lower(), parts.path.rstrip("/"),
+                tuple(sorted(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))))
+
+    return key(a) == key(b)
 
 
 def house_zone(localtime: Path = Path("/etc/localtime")) -> tzinfo:
@@ -249,7 +262,7 @@ class BoardsService:
         with self._lock:
             if len(self._cals) >= MAX_CALENDARS:
                 raise ApiError(409, "Six calendars at most. Remove one first.")
-            if any(c.link == link for c in self._cals.values()):
+            if any(_same_calendar(c.link, link) for c in self._cals.values()):
                 raise ApiError(409, "That calendar is already added.")
         parsed = self._confirm(link)
         now = self._now()
@@ -258,7 +271,7 @@ class BoardsService:
                 raise ApiError(409, "Six calendars at most. Remove one first.")
             # Checked again: two requests for one link can both pass the first check
             # while their confirming fetches run.
-            if any(c.link == link for c in self._cals.values()):
+            if any(_same_calendar(c.link, link) for c in self._cals.values()):
                 raise ApiError(409, "That calendar is already added.")
             cid = f"cal-{self._next_id}"
             entry = {"id": cid, "kind": kind, "link": link,
@@ -359,7 +372,8 @@ class BoardsService:
                 cal.events, cal.own_color, cal.last_ok = parsed.events, parsed.color, now
                 cal.ok, cal.failures = True, 0
                 cal.next_due = now + timedelta(seconds=FETCH_EVERY_S)
-                _log.info("calendar %s ok events=%d", cid, len(parsed.events))
+                _log.info("calendar %s ok events=%d%s", cid, len(parsed.events),
+                          " budget=hit" if parsed.truncated else "")
             else:
                 cal.ok = False
                 cal.failures += 1

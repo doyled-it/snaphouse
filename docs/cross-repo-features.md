@@ -752,7 +752,9 @@ board is up, and not at all otherwise.
   listed). With no calendars linked the block is `{"calendars": [], "events": []}` with `as_of` null.
   `as_of` is the newest good fetch. Recurrence is expanded for DAILY, WEEKLY, MONTHLY and YEARLY
   (INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS, EXDATE, RECURRENCE-ID overrides);
-  other rule parts show the first instance only. DTSTART is always the first occurrence and counts toward
+  other rule parts, a rule line over 2000 characters, or a rule that exhausts its work budget show only the
+  instances found so far (at least the first). Events are kept by what can matter: a one-off that does not
+  reach today or tomorrow is dropped however many there are. DTSTART is always the first occurrence and counts toward
   COUNT, even when the rule would not pick it. A calendar id a board names that is not linked (ids are never
   reused, so a removed one can linger) is ignored by readers. At most 6 calendars, and a board's calendar
   option holds at most 6 ids (`calendars_max` in the boardspec table).
@@ -785,7 +787,7 @@ written, and the calendar list never contains a link.
   stores it only when the body is an iCalendar. At most 6 calendars. Reply: the full list.
   Refusals: 400 "Only private calendar links from Google Calendar or Proton Calendar work."; 400 "The
   color must look like #rrggbb."; 409 "Six calendars at most. Remove one first."; 409 "That calendar is
-  already added."; 422 "That link did not give a calendar. Check it and try again."; 502 one of "The
+  already added." (the same link in another spelling counts); 422 "That link did not give a calendar. Check it and try again."; 502 one of "The
   calendar service did not give the calendar.", "The calendar service took too long.", "The calendar
   service could not be reached.", "The calendar is too large.", "The calendar link redirected somewhere it
   should not." Nothing is stored on a refusal.
@@ -794,7 +796,7 @@ written, and the calendar list never contains a link.
   owner's override; null falls back to the calendar's own color. Reply: the full list. 404 and 400 as above.
 - Other paths 404, other methods 405.
 
-*Fetch.* The 10 s limit is a total deadline over connect, headers and body.
+*Fetch.* The 10 s limit is a total deadline over DNS, connect (shared across addresses), TLS, headers and body.
 
 *Secrets.* The links live only in `/var/lib/snaphouse/boards/calendars.json` (mode 0600, directory 0700,
 owned by the service user) and are never logged, returned, put in an error or copied into

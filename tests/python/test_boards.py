@@ -519,3 +519,33 @@ def test_house_zone_reads_localtime(tmp_path):
     bad = tmp_path / "bad"
     bad.write_bytes(b"garbage")
     assert boards.house_zone(localtime=bad) == timezone.utc
+
+
+def test_the_same_link_in_another_spelling_is_a_duplicate(env):
+    add(env)
+    variants = [
+        LINK.replace("calendar.google.com", "CALENDAR.GOOGLE.COM"),
+        LINK + "/" if not LINK.endswith("/") else LINK,
+        LINK.replace("https://", "HTTPS://"),
+        LINK.replace("calendar.google.com", "calendar.google.com:443"),
+    ]
+    for link in variants:
+        env.fetcher.replies[link] = ICS
+        with pytest.raises(boards.ApiError) as exc:
+            add(env, link)
+        assert exc.value.status == 409 and CANARY not in exc.value.message
+    assert len(env.svc.list_calendars()) == 1
+
+
+def test_query_order_does_not_make_a_new_calendar(env):
+    a = "https://calendar.proton.me/api/calendar/v1/url/X/calendar.ics?CacheKey=K1&PassphraseKey=P1"
+    b = "https://calendar.proton.me/api/calendar/v1/url/X/calendar.ics?PassphraseKey=P1&CacheKey=K1"
+    env.fetcher.replies.update({a: ICS, b: ICS})
+    add(env, a)
+    with pytest.raises(boards.ApiError) as exc:
+        add(env, b)
+    assert exc.value.status == 409
+    # A different key is a different calendar.
+    c = a.replace("K1", "K2")
+    env.fetcher.replies[c] = ICS
+    assert len(add(env, c)) == 2
