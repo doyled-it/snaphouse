@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1428,3 +1429,227 @@ def test_settings_frame_non_string_folder_is_400(client):
     status, _ = client.post_json("/api/art/settings", {"frame": FRAME, "folders_enabled": [5]})
     assert status == 400
     assert _control(client.app)["frames"] == {}
+
+
+# --------------------------------------------------------------------------- #
+# Boards, schedule, board pin and Show now over HTTP (frame boards, hub config)
+# --------------------------------------------------------------------------- #
+
+_BOARD = {
+    "name": "Desk day",
+    "layout": "focus",
+    "slots": [{"block": "time", "options": {}}, None, None, None, None],
+}
+
+
+def _save_board(client, **changes):
+    board = json.loads(json.dumps(_BOARD))
+    board.update(changes)
+    return client.post_json("/api/frame/boards/save", {"board": board})
+
+
+def _entry(board="desk-day", **changes):
+    entry = {
+        "board": board,
+        "days": ["mon", "tue"],
+        "start": "09:00",
+        "end": "17:00",
+        "alternate_art_minutes": None,
+    }
+    entry.update(changes)
+    return entry
+
+
+@pytest.mark.parametrize(
+    "path,payload",
+    [
+        ("/api/frame/boards/save", {"board": _BOARD}),
+        ("/api/frame/boards/delete", {"id": "x"}),
+        ("/api/frame/schedule", {"frame": FRAME, "schedule": []}),
+        ("/api/art/command", {"action": "show_board", "board": "x", "frame": FRAME}),
+    ],
+)
+def test_board_writes_need_the_guard_header(client, path, payload):
+    status, _ = client.post_json(path, payload, header=False)
+    assert status == 403
+
+
+def test_save_board_creates_and_publishes(client):
+    status, body = _save_board(client)
+    assert status == 200
+    assert body["board"]["id"] == "desk-day"
+    assert _frame_doc(client.app)["boards"] == [body["board"]]
+
+
+def test_save_board_replaces_by_id(client):
+    _save_board(client)
+    status, body = _save_board(client, id="desk-day", name="Renamed")
+    assert status == 200
+    assert [b["name"] for b in _frame_doc(client.app)["boards"]] == ["Renamed"]
+
+
+def test_save_board_refusals_are_json_400(client):
+    for payload in ({"board": {**_BOARD, "layout": "nope"}}, {"board": "x"}, {}, {"board": None}):
+        status, body = client.post_json("/api/frame/boards/save", payload)
+        assert status == 400
+        assert isinstance(body["error"], str) and body["error"]
+    assert _frame_doc(client.app)["boards"] == []
+
+
+def test_delete_board_ok_unknown_and_in_use(client):
+    _save_board(client)
+    _save_board(client, name="Evening")
+    client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": [_entry("evening")]})
+    status, body = client.post_json("/api/frame/boards/delete", {"id": "evening"})
+    assert status == 409
+    assert "used" in body["error"]
+    status, body = client.post_json("/api/frame/boards/delete", {"id": "ghost"})
+    assert status == 404
+    status, body = client.post_json("/api/frame/boards/delete", {"id": "desk-day"})
+    assert (status, body) == (200, {"id": "desk-day"})
+    assert [b["id"] for b in _frame_doc(client.app)["boards"]] == ["evening"]
+    status, _ = client.post_json("/api/frame/boards/delete", {})
+    assert status == 400
+
+
+def test_delete_pinned_board_is_409_then_ok_after_unpin(client):
+    _save_board(client)
+    status, body = client.post_json(
+        "/api/frame/pin",
+        {"frame": OTHER, "what": "board", "board": "desk-day", "duration": "forever"},
+    )
+    assert status == 200 and body["pin"]["board"] == "desk-day"
+    assert client.post_json("/api/frame/boards/delete", {"id": "desk-day"})[0] == 409
+    client.post_json("/api/frame/unpin", {"frame": OTHER})
+    assert client.post_json("/api/frame/boards/delete", {"id": "desk-day"})[0] == 200
+
+
+def test_pin_board_validation(client):
+    _save_board(client)
+    pin = {"frame": FRAME, "duration": "forever"}
+    assert client.post_json("/api/frame/pin", {**pin, "what": "board"})[0] == 400
+    assert client.post_json("/api/frame/pin", {**pin, "what": "board", "board": "ghost"})[0] == 404
+    assert client.post_json("/api/frame/pin", {**pin, "what": "board", "board": 3})[0] == 400
+    assert client.post_json("/api/frame/pin", {**pin, "what": "weather", "board": "desk-day"})[0] == 400
+    status, body = client.post_json("/api/frame/pin", {**pin, "what": "weather"})
+    assert status == 200 and body["pin"]["board"] is None
+    assert _frame_doc(client.app)["frames"][FRAME]["pin"]["board"] is None
+
+
+def test_schedule_write_replies_and_publishes(client):
+    _save_board(client)
+    status, body = client.post_json(
+        "/api/frame/schedule",
+        {"frame": OTHER, "schedule": [_entry()], "gap_minutes": 15},
+    )
+    assert status == 200
+    assert body["gap_minutes"] == 15
+    assert body["schedule"][0]["board"] == "desk-day"
+    doc = _frame_doc(client.app)["frames"]
+    assert doc[OTHER]["schedule"] == body["schedule"]
+    assert doc[OTHER]["gap_minutes"] == 15
+    assert doc[FRAME]["schedule"] == [] and doc[FRAME]["gap_minutes"] == 10
+
+
+def test_schedule_refusals_are_plain_sentences(client):
+    _save_board(client)
+    _save_board(client, name="Evening")
+    status, body = client.post_json(
+        "/api/frame/schedule",
+        {"frame": FRAME, "schedule": [_entry(), _entry("evening", start="16:00", end="18:00")]},
+    )
+    assert status == 400
+    assert "Desk day" in body["error"] and "Evening" in body["error"]
+    status, body = client.post_json(
+        "/api/frame/schedule", {"frame": FRAME, "schedule": [_entry(alternate_art_minutes=5)]}
+    )
+    assert status == 400 and "gap" in body["error"]
+    assert client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": "x"})[0] == 400
+    assert client.post_json("/api/frame/schedule", {"frame": FRAME})[0] == 400
+    assert _frame_doc(client.app)["frames"][FRAME]["schedule"] == []
+
+
+def test_schedule_unknown_and_malformed_frame(client):
+    assert client.post_json("/api/frame/schedule", {"frame": "ghost", "schedule": []})[0] == 404
+    assert client.post_json("/api/frame/schedule", {"frame": "Bad Frame", "schedule": []})[0] == 400
+    assert client.post_json("/api/frame/schedule", {"schedule": []})[0] == 400
+
+
+def test_show_board_command(client):
+    _save_board(client)
+    status, body = client.post_json(
+        "/api/art/command", {"action": "show_board", "board": "desk-day", "frame": OTHER}
+    )
+    assert status == 200
+    command = body["command"]
+    assert command["action"] == "show_board"
+    assert command["board"] == "desk-day"
+    assert command["frame"] == OTHER
+    assert command["piece"] is None
+    issued = datetime.fromisoformat(command["issued_at"])
+    hold = datetime.fromisoformat(command["hold_until"])
+    assert hold.utcoffset() is not None
+    assert hold - issued == timedelta(minutes=10)
+    assert hold.isoformat() == (issued + timedelta(minutes=10)).isoformat()
+    assert _control(client.app)["command"] == command
+
+
+def test_show_board_refusals(client):
+    _save_board(client)
+    ok = {"action": "show_board", "board": "desk-day", "frame": FRAME}
+    assert client.post_json("/api/art/command", {**ok, "board": None})[0] == 400
+    assert client.post_json("/api/art/command", {k: v for k, v in ok.items() if k != "board"})[0] == 400
+    assert client.post_json("/api/art/command", {**ok, "board": 4})[0] == 400
+    assert client.post_json("/api/art/command", {**ok, "board": "ghost"})[0] == 404
+    assert client.post_json("/api/art/command", {**ok, "frame": None})[0] == 400
+    assert client.post_json("/api/art/command", {k: v for k, v in ok.items() if k != "frame"})[0] == 400
+    assert client.post_json("/api/art/command", {**ok, "frame": "ghost"})[0] == 404
+    assert client.post_json("/api/art/command", {**ok, "piece": "x.jpg"})[0] == 400
+    assert _control(client.app)["command"] is None
+
+
+def test_other_commands_refuse_a_board_and_carry_nulls(client):
+    status, body = client.post_json("/api/art/command", {"action": "next", "board": "desk-day"})
+    assert status == 400
+    status, body = client.post_json("/api/art/command", {"action": "next"})
+    assert status == 200
+    assert body["command"]["board"] is None
+    assert body["command"]["hold_until"] is None
+
+
+def test_old_stored_command_publishes_null_board_fields(tmp_path):
+    app = _make_app(tmp_path)
+    app.library.state.parent.mkdir(parents=True, exist_ok=True)
+    app.library.state.write_text(json.dumps({
+        "settings": {}, "command": {"seq": 3, "action": "next", "piece": None,
+                                    "issued_at": "2026-11-09T06:59:10-08:00"}}))
+    app.publish()
+    command = _control(app)["command"]
+    assert command["board"] is None and command["hold_until"] is None
+
+
+def test_schedule_null_gap_is_a_400_and_absent_keeps_it(client):
+    _save_board(client)
+    client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": [], "gap_minutes": 20})
+    status, body = client.post_json(
+        "/api/frame/schedule", {"frame": FRAME, "schedule": [], "gap_minutes": None}
+    )
+    assert status == 400 and body["error"]
+    assert _frame_doc(client.app)["frames"][FRAME]["gap_minutes"] == 20
+    status, body = client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": []})
+    assert status == 200 and body["gap_minutes"] == 20
+
+
+def test_hold_until_is_exactly_ten_minutes_after_issue_under_a_fixed_clock(tmp_path):
+    app = _make_app(tmp_path)
+    app.library._clock = lambda: 1_700_000_000.0
+    app.frame.save_board(_board_for_clock())
+    command = app.library.command("show_board", None, FRAME, "desk-day")
+    issued = datetime.fromisoformat(command["issued_at"])
+    assert issued.timestamp() == 1_700_000_000.0
+    assert datetime.fromisoformat(command["hold_until"]).timestamp() == 1_700_000_600.0
+    assert datetime.fromisoformat(command["hold_until"]).utcoffset() is not None
+
+
+def _board_for_clock():
+    return json.loads(json.dumps(_BOARD))

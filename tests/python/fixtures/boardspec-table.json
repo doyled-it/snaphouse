@@ -1,0 +1,98 @@
+{
+  "layouts": {
+    "focus": [
+      "large",
+      "small",
+      "small",
+      "small",
+      "small"
+    ],
+    "one-big-four": [
+      "large",
+      "small",
+      "small",
+      "small",
+      "small"
+    ],
+    "six": [
+      "small",
+      "small",
+      "small",
+      "small",
+      "small",
+      "small"
+    ],
+    "two-wide-four": [
+      "wide",
+      "wide",
+      "small",
+      "small",
+      "small",
+      "small"
+    ],
+    "dense": [
+      "large",
+      "small",
+      "small",
+      "small",
+      "small",
+      "small",
+      "small"
+    ]
+  },
+  "blocks": {
+    "time": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "weather": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "temp": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "calendar": [
+      "large",
+      "wide"
+    ],
+    "garage": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "litter": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "printer": [
+      "large",
+      "wide",
+      "small"
+    ],
+    "claude": [
+      "large",
+      "wide",
+      "small"
+    ]
+  },
+  "limits": {
+    "boards_max": 12,
+    "board_name_max": 40,
+    "calendars_max": 8,
+    "schedule_max": 14,
+    "gap_default": 10,
+    "gap_min": 5,
+    "gap_max": 60,
+    "gap_step": 5,
+    "alternate_min": 5,
+    "alternate_max": 240,
+    "alternate_step": 5,
+    "show_now_hold_minutes": 10
+  }
+}

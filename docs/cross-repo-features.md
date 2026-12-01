@@ -455,6 +455,7 @@ too, to show the current settings). The same service writes
                "ente_seen": []},
   "frames": {"office": {"rotate_minutes": 30, "folders_enabled": ["Collection", "Photos"]}},
   "command": {"seq": 7, "action": "next", "piece": null, "frame": null,
+              "board": null, "hold_until": null,
               "issued_at": "2026-11-09T06:59:10-08:00"}
 }
 ```
@@ -500,6 +501,22 @@ a command written before per-frame commands has no `frame` key and the hub repub
 a known frame id (an unknown id is a 404, a malformed id a 400) or absent for every frame. `seq`
 only increases, so a frame acts on a `seq` greater than the last one it applied; a frame that
 starts up and sees an existing command records its `seq` without replaying it.
+
+*Show now (boards).* `action` may also be `show_board` (Show a board on a frame now). `board` is the
+id of an existing board in the "Frame control file" `boards`, and `hold_until` is an ISO-8601 stamp
+with offset that the hub sets to the issue time plus 10 minutes (`SHOW_NOW_HOLD_MINUTES`); the frame
+holds that board until `hold_until`, then its schedule resumes. Both keys are always present and
+`null` for every other action, and `null` on a command stored before they existed. The write takes
+`{"action": "show_board", "board": "<id>", "frame": "<frame id>"}`: `board` and `frame` are both
+required (`frame` may not be `null`, since a board is shown on one frame), `piece` must be absent,
+an unknown board or frame is a 404, a malformed id or a missing field a 400. Every other action
+refuses a `board` (400). The command bypasses the gap and quiet hours, as commands do. A frame that
+does not know `show_board` reads an unknown action as no action (nightstand's `artcontrol._ACTIONS`
+check leaves `action` as `None`), so an older frame shows nothing different. It does still record the
+command's `seq` as applied, and it writes `applied_seq` only when the commanded piece is on the panel,
+so an older frame never confirms a `show_board`. Until the frame ships board support, a reader of
+`frame.json` (the page's change flow, the hub's frame follower) must expect the 90 s no-confirmation
+path for `show_board`, or not start change feedback for it.
 
 **Frame crop (`POST /api/art/crop`).** The page writes, the hub stores and publishes, nightstand
 reads. Body `{"id": "<piece id>", "crop": {"x", "y", "w", "h"} | null}`; a box saves, `null`
@@ -553,9 +570,19 @@ it is rebuilt from persists at `/var/lib/snaphouse/artadmin/frame-control.json` 
                          "latitude": 32.72, "longitude": -117.16,
                          "timezone": "America/Los_Angeles"}
   },
+  "boards": [
+    {"id": "desk", "name": "Desk",
+     "layout": "focus",
+     "slots": [{"block": "calendar", "options": {"calendars": null}},
+               {"block": "time", "options": {}}, null, null,
+               {"block": "printer", "options": {"printer": null}}]}
+  ],
   "frames": {
-    "nightstand": {"quiet_hours": null, "pin": null},
-    "office": {"quiet_hours": {"enabled": false}, "pin": null}
+    "nightstand": {"quiet_hours": null, "pin": null, "schedule": [], "gap_minutes": 10},
+    "office": {"quiet_hours": {"enabled": false}, "pin": null,
+               "schedule": [{"id": "s1", "board": "desk", "days": ["mon", "tue", "wed", "thu", "fri"],
+                             "start": "09:00", "end": "17:00", "alternate_art_minutes": null}],
+               "gap_minutes": 10}
   }
 }
 ```
@@ -597,6 +624,80 @@ the per-frame keys, currently `quiet_hours`; without it, a subset of the shared 
 missing, stale, or malformed file means every frame keeps working on local config and no pin, and
 the page shows the settings as unknown rather than wrong. A pinned art piece deleted from the
 library while pinned makes that frame fall back to the schedule, no crash.
+
+**Boards, schedules and the board pin (frame control file, additive).** snaphouse produces,
+nightstand and the page consume; nothing renders from this yet and no data source is involved. The
+pure tables live in `lib/snaphouse/boardspec.py`; nightstand byte-copies
+`tests/python/fixtures/boardspec-table.json` (the layouts, the block fit table and the limits below),
+which `tests/python/test_boardspec.py` pins.
+
+*Boards.* The document gains a top-level `boards` (always present, `[]` when none): at most 12, each
+`{"id", "name", "layout", "slots"}`. `id` matches `^[a-z][a-z0-9-]{0,31}$`; `name` is 1 to 40
+characters, trimmed; `layout` is one of the five below; `slots` has exactly the layout's slot count,
+in the layout's order, each `null` (empty) or `{"block", "options"}`. Unknown keys are refused, and
+strict types apply (a bool is not an int or a string).
+
+| layout | slots in order (size) |
+|---|---|
+| `focus` | large, small, small, small, small |
+| `one-big-four` | large, small, small, small, small |
+| `six` | small x 6 |
+| `two-wide-four` | wide, wide, small, small, small, small |
+| `dense` | large, small x 6 |
+
+| block | fits | options |
+|---|---|---|
+| `time`, `weather`, `temp`, `garage`, `litter`, `claude` | large, wide, small | none (`{}`) |
+| `calendar` | large, wide | `{"calendars": null \| [id, ...]}`: `null` is all linked calendars; ids match `^[a-z0-9-]{1,32}$`, 1 to 8, no duplicates |
+| `printer` | large, wide, small | `{"printer": null \| id}`: `null` is whichever is printing; same id pattern |
+
+A slot whose block does not fit its size is refused. A missing `options`, or `"options": null`, takes the block's default
+(`{"calendars": null}`, `{"printer": null}`, or `{}`) for every block; the stored and published slot
+always carries the full options object. A board name is trimmed and must be printable (no control
+characters, newlines or tabs).
+
+*Per frame.* Each `frames[<id>]` gains `schedule` (default `[]`, at most 14 entries) and `gap_minutes`
+(default 10), always present, so a frame always sees both keys. An entry is
+`{"id", "board", "days", "start", "end", "alternate_art_minutes"}`: `id` follows the board id
+pattern and is unique within the frame (the hub assigns `s1`, `s2`, ... when a write leaves it out);
+`board` is an existing board id; `days` is a non-empty list of `mon` to `sun` with no duplicates
+(published in week order); `start` and `end` are `HH:MM` and differ; `alternate_art_minutes` is
+`null` or 5 to 240 in steps of 5 and not less than the frame's `gap_minutes`. `gap_minutes` is 5 to
+60 in steps of 5. A window with `end` before `start` wraps midnight: it belongs to its start day and
+spills into the next (Sunday's into Monday). Entries on one frame must not overlap, compared per
+day including the spill; windows that only touch (one ends when the next starts) are fine. An entry
+that outlives its board cannot exist: the hub refuses to delete a board a schedule uses.
+
+*Pin.* `what` may be `board`. The pin gains `board` (the board id, `null` for every other pin, and
+for pins stored before it existed); `piece` is `null` for a board pin. `POST /api/frame/pin` takes
+`{"frame", "what": "board", "board": "<id>", "duration"}`: `board` is required for `board` (an
+unknown board is a 404, a missing or non-string one a 400) and refused for every other `what` (400).
+If a pinned board is missing when the hub loads its state (a hand edit), the pin reads as no pin and
+the frame's `seq` advances once, so the frame redraws.
+
+*Writes.* All three carry the `X-Snaphouse: 1` guard and return `{"error": "<short sentence>"}` on
+failure, like the other frame writes. They hold no personal data, so there is no home-origin rule.
+- `POST /api/frame/boards/save` takes `{"board": {...}}`. With an `id` it creates or replaces that
+  board; without one the hub assigns an id from the name (a slug, with `-2`, `-3` on a clash). A
+  thirteenth board is a 409 ("There are already 12 boards. Delete one first."); anything invalid is a
+  400 with a sentence (for example "The calendar block does not fit a small slot."). Reply
+  `{"board"}` with the stored board.
+- `POST /api/frame/boards/delete` takes `{"id"}`. 404 for an unknown board; 409 while a schedule
+  entry or a pin uses it ("That board is used by a schedule. Remove it from the schedule first." or
+  "That board is used by a pin. Unpin it first."); nothing cascades. Reply `{"id"}`.
+- `POST /api/frame/schedule` takes `{"frame", "schedule": [...], "gap_minutes"?}` and replaces that
+  frame's whole schedule (and the gap when given; leaving `gap_minutes` out keeps the stored gap, and
+an explicit `null` is a 400). The new schedule
+  is checked against the new gap together, so raising the gap above an existing alternation is
+  refused. Unknown frame 404; a missing or malformed field 400. Reply `{"schedule", "gap_minutes"}`.
+  Refusals the page can show as written: an overlap names both entries by board name and time (`"Desk"
+  09:00 to 17:00 overlaps "Evening" 16:00 to 18:00.`); a too-short alternation says
+  "Alternating with art every 5 minutes is shorter than the 10 minute gap. Use 10 or more, or
+  shorten the gap."
+
+*Frame side (a later nightstand PR).* Read `boards` and the frame's own `schedule` and
+`gap_minutes`; treat missing keys as `[]` and 10. Inside a window the board is the screen; Show now
+(`show_board` in the "Art control file") overrides the schedule until its `hold_until`.
 
 **snapserver API.** `http://house.local/jsonrpc` is proxied by nginx on the hub to
 snapserver's JSON-RPC (port 1780). Port 1780 itself stays reachable on the LAN for

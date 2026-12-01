@@ -170,7 +170,7 @@ def test_document_is_only_settings_and_pin(tmp_path):
     # The published shape is exactly {settings, pin}; the private seq counter must
     # not leak into the document a frame reads.
     frame = _make(tmp_path)
-    assert set(frame.document().keys()) == {"settings", "frames"}
+    assert set(frame.document().keys()) == {"settings", "boards", "frames"}
 
 
 # --------------------------------------------------------------------------- #
@@ -753,14 +753,16 @@ def test_document_lists_every_inventory_frame(tmp_path):
     frames = frame.document()["frames"]
     assert set(frames) == {FRAME, OTHER}
     for entry in frames.values():
-        assert entry == {"quiet_hours": None, "pin": None}
+        assert entry == {"quiet_hours": None, "pin": None, "schedule": [], "gap_minutes": 10}
 
 
 def test_a_frame_entry_is_only_quiet_hours_and_pin(tmp_path):
     # The private per-frame seq counter must not leak into the document.
     frame = _make(tmp_path, frames=[FRAME, OTHER])
     frame.pin(FRAME, "weather", "forever")
-    assert set(frame.document()["frames"][FRAME].keys()) == {"quiet_hours", "pin"}
+    assert set(frame.document()["frames"][FRAME].keys()) == {
+        "quiet_hours", "pin", "schedule", "gap_minutes",
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -933,7 +935,7 @@ def test_legacy_top_level_pin_migrates_to_the_nightstand(tmp_path):
     frame = FrameControl(state, frames=[FRAME, OTHER], legacy_frame=FRAME)
     frames = frame.document()["frames"]
     # The old pin is now the nightstand's; the office starts clean.
-    assert frames[FRAME]["pin"] == legacy_pin
+    assert frames[FRAME]["pin"] == {**legacy_pin, "board": None}
     assert frames[OTHER]["pin"] is None
     # The shared settings survive the migration.
     assert frame.document()["settings"]["now_playing_kinds"] == ["music", "podcast"]
@@ -958,3 +960,492 @@ def test_legacy_state_with_no_pin_migrates_cleanly(tmp_path):
     frames = frame.document()["frames"]
     assert frames[FRAME]["pin"] is None
     assert frames[OTHER]["pin"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Boards, schedules, gap and the board pin (frame boards, hub config)
+# --------------------------------------------------------------------------- #
+
+BOARD = {
+    "name": "Desk day",
+    "layout": "focus",
+    "slots": [{"block": "time", "options": {}}, None, None, None, None],
+}
+
+
+def _board(**changes):
+    board = json.loads(json.dumps(BOARD))
+    board.update(changes)
+    return board
+
+
+def _entry(board="desk-day", days=("mon", "tue"), start="09:00", end="17:00", alt=None, **extra):
+    entry = {
+        "board": board,
+        "days": list(days),
+        "start": start,
+        "end": end,
+        "alternate_art_minutes": alt,
+    }
+    entry.update(extra)
+    return entry
+
+
+def _with_boards(tmp_path, **kwargs):
+    control = _make(tmp_path, frames=[FRAME, OTHER], **kwargs)
+    control.save_board(_board())
+    control.save_board(_board(name="Evening"))
+    return control
+
+
+def test_document_always_carries_boards_schedule_and_gap(tmp_path):
+    control = _make(tmp_path, frames=[FRAME, OTHER])
+    doc = control.document()
+    assert doc["boards"] == []
+    for fid in (FRAME, OTHER):
+        assert doc["frames"][fid]["schedule"] == []
+        assert doc["frames"][fid]["gap_minutes"] == 10
+        assert doc["frames"][fid]["pin"] is None
+
+
+def test_old_state_without_boards_loads_cleanly(tmp_path):
+    control = _make(tmp_path, frames=[FRAME, OTHER])
+    control.state.parent.mkdir(parents=True)
+    control.state.write_text(json.dumps({
+        "settings": {"now_playing_kinds": ["music"]},
+        "frames": {FRAME: {"quiet_hours": None, "pin": {
+            "what": "weather", "piece": None, "until": None, "seq": 4, "set_at": "x"}, "seq": 4}},
+    }))
+    doc = control.document()
+    assert doc["boards"] == []
+    assert doc["frames"][FRAME]["schedule"] == []
+    assert doc["frames"][FRAME]["gap_minutes"] == 10
+    assert doc["frames"][FRAME]["pin"]["what"] == "weather"
+    assert doc["frames"][FRAME]["pin"]["board"] is None
+
+
+def test_save_assigns_id_from_name_and_suffixes_collisions(tmp_path):
+    control = _make(tmp_path)
+    first = control.save_board(_board())
+    second = control.save_board(_board())
+    third = control.save_board(_board(name="  Desk Day!! "))
+    assert first["id"] == "desk-day"
+    assert second["id"] == "desk-day-2"
+    assert third["id"] == "desk-day-3"
+    assert third["name"] == "Desk Day!!"
+    assert [b["id"] for b in control.document()["boards"]] == [
+        "desk-day", "desk-day-2", "desk-day-3",
+    ]
+
+
+def test_save_with_an_unsluggable_name_still_gets_an_id(tmp_path):
+    control = _make(tmp_path)
+    assert control.save_board(_board(name="123"))["id"] == "board"
+
+
+def test_save_with_id_replaces_in_place_and_new_id_creates(tmp_path):
+    control = _make(tmp_path)
+    control.save_board(_board())
+    control.save_board(_board(name="Other"))
+    control.save_board(_board(id="desk-day", name="Renamed"))
+    boards = control.document()["boards"]
+    assert [(b["id"], b["name"]) for b in boards] == [("desk-day", "Renamed"), ("other", "Other")]
+    control.save_board(_board(id="fresh", name="Fresh"))
+    assert control.document()["boards"][-1]["id"] == "fresh"
+
+
+def test_save_refuses_bad_boards_with_400_and_stores_nothing(tmp_path):
+    control = _make(tmp_path)
+    for bad in (
+        _board(layout="nope"),
+        _board(slots=[None]),
+        _board(name=""),
+        _board(extra=1),
+        "board",
+    ):
+        with pytest.raises(ArtError) as error:
+            control.save_board(bad)
+        assert error.value.status == 400
+    assert control.document()["boards"] == []
+
+
+def test_board_cap_is_twelve(tmp_path):
+    control = _make(tmp_path)
+    for index in range(12):
+        control.save_board(_board(name=f"B{index}"))
+    with pytest.raises(ArtError) as error:
+        control.save_board(_board(name="One more"))
+    assert error.value.status == 409
+    assert "12" in error.value.message
+    # Replacing an existing board is still fine at the cap.
+    control.save_board(_board(id="b0", name="B0 again"))
+
+
+def test_delete_unknown_board_is_404(tmp_path):
+    control = _make(tmp_path)
+    with pytest.raises(ArtError) as error:
+        control.delete_board("nope")
+    assert error.value.status == 404
+
+
+def test_delete_board_removes_it(tmp_path):
+    control = _with_boards(tmp_path)
+    assert control.delete_board("evening") == "evening"
+    assert [b["id"] for b in control.document()["boards"]] == ["desk-day"]
+
+
+def test_delete_board_in_a_schedule_is_409_and_names_use(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(OTHER, [_entry(board="evening")])
+    with pytest.raises(ArtError) as error:
+        control.delete_board("evening")
+    assert error.value.status == 409
+    assert "used" in error.value.message
+    assert [b["id"] for b in control.document()["boards"]] == ["desk-day", "evening"]
+
+
+def test_delete_board_that_is_pinned_is_409(tmp_path):
+    control = _with_boards(tmp_path)
+    control.pin(FRAME, "board", "forever", board="evening")
+    with pytest.raises(ArtError) as error:
+        control.delete_board("evening")
+    assert error.value.status == 409
+    control.unpin(FRAME)
+    control.delete_board("evening")
+
+
+def test_pin_a_board(tmp_path):
+    control = _with_boards(tmp_path)
+    pin = control.pin(FRAME, "board", "4h", board="desk-day")
+    assert pin["what"] == "board"
+    assert pin["board"] == "desk-day"
+    assert pin["piece"] is None
+    assert pin["seq"] == 1
+    assert control.document()["frames"][FRAME]["pin"] == pin
+    assert control.document()["frames"][OTHER]["pin"] is None
+
+
+def test_pin_board_needs_an_existing_board(tmp_path):
+    control = _with_boards(tmp_path)
+    for board in (None, "", "nope", 3):
+        with pytest.raises(ArtError) as error:
+            control.pin(FRAME, "board", "forever", board=board)
+        assert error.value.status in (400, 404)
+    assert control.document()["frames"][FRAME]["pin"] is None
+
+
+def test_other_pins_refuse_a_board(tmp_path):
+    control = _with_boards(tmp_path)
+    for what in ("art", "weather", "now_playing"):
+        with pytest.raises(ArtError) as error:
+            control.pin(FRAME, what, "forever", board="desk-day")
+        assert error.value.status == 400
+
+
+def test_other_pins_carry_a_null_board(tmp_path):
+    control = _with_boards(tmp_path)
+    assert control.pin(FRAME, "weather", "forever")["board"] is None
+
+
+def test_a_pin_on_a_board_that_no_longer_exists_reads_as_no_pin_and_bumps_seq(tmp_path):
+    control = _with_boards(tmp_path)
+    control.pin(FRAME, "board", "forever", board="evening")
+    # A hand edit (or an older bug) removes the board under the pin.
+    raw = json.loads(control.state.read_text())
+    raw["boards"] = [b for b in raw["boards"] if b["id"] != "evening"]
+    control.state.write_text(json.dumps(raw))
+    assert control.document()["frames"][FRAME]["pin"] is None
+    pin = control.pin(FRAME, "weather", "forever")
+    assert pin["seq"] == 3  # 1 for the board pin, 2 for the implicit clear
+
+
+@pytest.mark.parametrize("gap", [5, 10, 35, 60])
+def test_gap_accepts_five_to_sixty_step_five(tmp_path, gap):
+    control = _with_boards(tmp_path)
+    result = control.set_schedule(FRAME, [], gap_minutes=gap)
+    assert result == {"schedule": [], "gap_minutes": gap}
+    assert control.document()["frames"][FRAME]["gap_minutes"] == gap
+
+
+@pytest.mark.parametrize("gap", [0, 4, 7, 65, 120, True, 10.0, "10"])
+def test_gap_refuses_everything_else(tmp_path, gap):
+    control = _with_boards(tmp_path)
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, [], gap_minutes=gap)
+    assert error.value.status == 400
+
+
+def test_set_schedule_stores_and_publishes_per_frame(tmp_path):
+    control = _with_boards(tmp_path)
+    result = control.set_schedule(
+        FRAME, [_entry(days=("wed", "mon")), _entry(board="evening", start="18:00", end="22:00")]
+    )
+    assert result["gap_minutes"] == 10
+    first, second = result["schedule"]
+    assert first["days"] == ["mon", "wed"]  # normalized to week order
+    assert first["id"] != second["id"]
+    assert set(first) == {"id", "board", "days", "start", "end", "alternate_art_minutes"}
+    assert control.document()["frames"][FRAME]["schedule"] == result["schedule"]
+    assert control.document()["frames"][OTHER]["schedule"] == []
+
+
+def test_set_schedule_replaces_the_whole_list_and_keeps_the_gap(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry()], gap_minutes=20)
+    result = control.set_schedule(FRAME, [])
+    assert result == {"schedule": [], "gap_minutes": 20}
+
+
+def test_entry_ids_are_kept_when_given_and_must_be_unique(tmp_path):
+    control = _with_boards(tmp_path)
+    result = control.set_schedule(FRAME, [_entry(id="am"), _entry(days=("sat",), id="pm")])
+    assert [e["id"] for e in result["schedule"]] == ["am", "pm"]
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, [_entry(id="am"), _entry(days=("sat",), id="am")])
+    assert error.value.status == 400
+    with pytest.raises(ArtError):
+        control.set_schedule(FRAME, [_entry(id="Bad Id")])
+
+
+def test_unknown_and_malformed_frames(tmp_path):
+    control = _with_boards(tmp_path)
+    with pytest.raises(ArtError) as error:
+        control.set_schedule("ghost", [])
+    assert error.value.status == 404
+    for bad in ("Bad Frame", 3, None):
+        with pytest.raises(ArtError) as error:
+            control.set_schedule(bad, [])
+        assert error.value.status == 400
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _entry(board="nope"),
+        _entry(board=None),
+        _entry(days=()),
+        _entry(days=("mon", "mon")),
+        _entry(days=("monday",)),
+        _entry(days="mon"),
+        _entry(start="9:00"),
+        _entry(start="24:00"),
+        _entry(end="17:60"),
+        _entry(start="09:00", end="09:00"),
+        _entry(alt=0),
+        _entry(alt=4),
+        _entry(alt=7),
+        _entry(alt=245),
+        _entry(alt=True),
+        _entry(alt="20"),
+        _entry(extra=1),
+    ],
+)
+def test_bad_entries_are_refused(tmp_path, entry):
+    control = _with_boards(tmp_path)
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, [entry])
+    assert error.value.status == 400
+    assert control.document()["frames"][FRAME]["schedule"] == []
+
+
+def test_missing_entry_keys_are_refused(tmp_path):
+    control = _with_boards(tmp_path)
+    entry = _entry()
+    del entry["alternate_art_minutes"]
+    with pytest.raises(ArtError):
+        control.set_schedule(FRAME, [entry])
+    with pytest.raises(ArtError):
+        control.set_schedule(FRAME, "nope")
+    with pytest.raises(ArtError):
+        control.set_schedule(FRAME, ["nope"])
+
+
+def test_schedule_cap_is_fourteen(tmp_path):
+    control = _with_boards(tmp_path)
+    days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    entries = [
+        _entry(days=(d,), start=s, end=e)
+        for d in days
+        for s, e in (("08:00", "09:00"), ("10:00", "11:00"))
+    ]
+    assert len(control.set_schedule(FRAME, entries)["schedule"]) == 14
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, entries + [_entry(days=("mon",), start="12:00", end="13:00")])
+    assert error.value.status == 400
+    assert "14" in error.value.message
+
+
+# -- overlap ---------------------------------------------------------------- #
+
+
+def _overlaps(control, a, b):
+    try:
+        control.set_schedule(FRAME, [a, b])
+    except ArtError as error:
+        assert error.status == 400
+        return error.message
+    return None
+
+
+def test_overlap_on_one_day_is_refused_and_names_both_entries(tmp_path):
+    control = _with_boards(tmp_path)
+    message = _overlaps(
+        control,
+        _entry(board="desk-day", start="09:00", end="17:00"),
+        _entry(board="evening", start="16:00", end="18:00"),
+    )
+    assert message is not None
+    for needle in ("Desk day", "Evening", "09:00", "17:00", "16:00", "18:00"):
+        assert needle in message
+
+
+def test_touching_windows_do_not_overlap(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(start="09:00", end="12:00"),
+        _entry(board="evening", start="12:00", end="15:00"),
+    ) is None
+
+
+def test_same_times_on_different_days_do_not_overlap(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(days=("mon",), start="09:00", end="17:00"),
+        _entry(board="evening", days=("tue",), start="09:00", end="17:00"),
+    ) is None
+
+
+def test_overlap_needs_a_shared_day(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(days=("mon", "tue"), start="09:00", end="17:00"),
+        _entry(board="evening", days=("tue", "wed"), start="10:00", end="11:00"),
+    ) is not None
+
+
+def test_a_midnight_window_spills_into_the_next_day(tmp_path):
+    control = _with_boards(tmp_path)
+    night = _entry(days=("mon",), start="22:00", end="02:00")
+    # Tuesday 01:00 is inside Monday's window.
+    assert _overlaps(control, night, _entry(
+        board="evening", days=("tue",), start="01:00", end="03:00")) is not None
+    # Monday 01:00 is not (the window belongs to its start day).
+    assert _overlaps(control, night, _entry(
+        board="evening", days=("mon",), start="01:00", end="03:00")) is None
+    # Tuesday 02:00 onward is clear.
+    assert _overlaps(control, night, _entry(
+        board="evening", days=("tue",), start="02:00", end="03:00")) is None
+    # Monday 21:00 to 23:00 collides on the same day.
+    assert _overlaps(control, night, _entry(
+        board="evening", days=("mon",), start="21:00", end="23:00")) is not None
+
+
+def test_two_wrapping_windows_on_the_same_day_overlap(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(days=("mon",), start="22:00", end="02:00"),
+        _entry(board="evening", days=("mon",), start="23:00", end="01:00"),
+    ) is not None
+
+
+def test_sunday_night_wraps_into_monday(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(days=("sun",), start="23:00", end="01:00"),
+        _entry(board="evening", days=("mon",), start="00:30", end="02:00"),
+    ) is not None
+
+
+def test_a_window_ending_at_midnight_does_not_spill(tmp_path):
+    control = _with_boards(tmp_path)
+    assert _overlaps(
+        control,
+        _entry(days=("mon",), start="20:00", end="00:00"),
+        _entry(board="evening", days=("tue",), start="00:00", end="01:00"),
+    ) is None
+
+
+def test_frames_are_independent_for_overlap(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry()])
+    control.set_schedule(OTHER, [_entry()])
+
+
+# -- alternation versus gap ------------------------------------------------- #
+
+
+def test_alternation_must_not_be_shorter_than_the_gap(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry(alt=10)])  # equals the default gap
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, [_entry(alt=5)])
+    assert error.value.status == 400
+    assert "10" in error.value.message
+    control.set_schedule(FRAME, [_entry(alt=5)], gap_minutes=5)
+    control.set_schedule(FRAME, [_entry(alt=20)], gap_minutes=20)
+
+
+def test_raising_the_gap_above_an_alternation_is_refused(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry(alt=15)])
+    with pytest.raises(ArtError) as error:
+        control.set_schedule(FRAME, [_entry(alt=15)], gap_minutes=20)
+    assert error.value.status == 400
+    assert "15" in error.value.message and "20" in error.value.message
+    assert control.document()["frames"][FRAME]["gap_minutes"] == 10
+    # Clearing the alternation in the same write makes the larger gap fine.
+    control.set_schedule(FRAME, [_entry(alt=None)], gap_minutes=20)
+    assert control.document()["frames"][FRAME]["gap_minutes"] == 20
+
+
+def test_state_persists_across_instances(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry(alt=30)], gap_minutes=15)
+    again = _make(tmp_path, frames=[FRAME, OTHER])
+    assert again.document() == control.document()
+    assert again.document()["frames"][FRAME]["gap_minutes"] == 15
+
+
+def test_legacy_single_frame_state_gets_board_schedule_and_gap(tmp_path):
+    control = _make(tmp_path, frames=[FRAME, OTHER], legacy_frame=FRAME)
+    control.state.parent.mkdir(parents=True)
+    control.state.write_text(json.dumps({
+        "settings": {},
+        "pin": {"what": "art", "piece": "a.jpg", "until": None, "seq": 3, "set_at": "x"},
+        "seq": 3,
+    }))
+    frame = control.document()["frames"][FRAME]
+    assert frame["pin"]["what"] == "art"
+    assert frame["pin"]["board"] is None
+    assert frame["schedule"] == []
+    assert frame["gap_minutes"] == 10
+
+
+def test_legacy_pin_on_a_missing_board_reads_as_no_pin(tmp_path):
+    control = _make(tmp_path, frames=[FRAME], legacy_frame=FRAME)
+    control.state.parent.mkdir(parents=True)
+    control.state.write_text(json.dumps({
+        "pin": {"what": "board", "board": "ghost", "until": None, "seq": 3, "set_at": "x"},
+        "seq": 3,
+    }))
+    assert control.document()["frames"][FRAME]["pin"] is None
+    assert control.pin(FRAME, "weather", "forever")["seq"] == 5
+
+
+def test_a_refused_schedule_write_leaves_schedule_and_gap_unchanged(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry(alt=20)], gap_minutes=15)
+    before = control.document()
+    for schedule, gap in (
+        ([_entry(), _entry(board="evening", start="16:00", end="18:00")], 30),
+        ([_entry(alt=5)], 10),
+        ([_entry(alt=15)], 25),
+    ):
+        with pytest.raises(ArtError):
+            control.set_schedule(FRAME, schedule, gap_minutes=gap)
+        assert control.document() == before

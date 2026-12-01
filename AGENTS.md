@@ -1135,6 +1135,32 @@ crop. `auto_crop` is computed in `_ensure_thumbnail` (the thumbnail pass) and ca
 before this feature gets its cache on the next pass. Tests: `tests/python/test_framecrop.py`,
 and the crop sections of `test_artlib.py` and `test_artadmin.py`.
 
+## Boards (hub config)
+
+Frame boards are configured on the hub and published inside `frame-control.json`; nothing
+renders them and no data source feeds them yet (design:
+`docs/superpowers/specs/2026-11-30-frame-boards-design.md`, contract in
+`docs/cross-repo-features.md`, "Frame control file"). `lib/snaphouse/boardspec.py` is pure:
+`LAYOUTS` (five, each an ordered list of slot sizes `large|wide|small`), `BLOCKS`, `BLOCK_FITS`
+(calendar fits large and wide only), the option validators and `validate_board`. The nightstand
+repo byte-copies `tests/python/fixtures/boardspec-table.json`; `test_boardspec.py` pins it, and
+`SNAPHOUSE_REGEN_BOARDSPEC=1` rewrites it after a deliberate change (change the contract table
+and nightstand in the same PR set).
+
+`FrameControl` (`framecontrol.py`) stores `boards` (cap 12) and, per frame, `schedule` (cap 14)
+and `gap_minutes` (5 to 60 step 5, default 10) in the same private state file and under the same
+admin lock as the pin. The published document always carries all three keys. Rules live in
+`_clean_schedule`: entries on one frame never overlap (per day, a window that wraps midnight
+belongs to its start day and spills into the next), an alternation with art is 5 to 240 step 5
+and never shorter than the gap, and a schedule is checked together with the gap it is saved
+with. A board cannot be deleted while a schedule entry or a pin uses it (409, no cascade); a
+pin whose board vanished from the state file reads as no pin and bumps `seq`. Writes are
+`/api/frame/boards/save`, `/api/frame/boards/delete` and `/api/frame/schedule`, plus
+`what: "board"` on `/api/frame/pin` and `show_board` on `/api/art/command` (a board and a
+frame, both required; the hub sets `hold_until` ten minutes after issue). They carry the
+`X-Snaphouse: 1` guard only, since they hold no personal data. Every refusal is a short
+sentence the page shows as written.
+
 ## Tooling
 
 - Python: `uv run pytest tests/python`. Dev deps (pytest, pyyaml) are in
