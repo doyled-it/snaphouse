@@ -3,13 +3,14 @@
 // flows in boards-flows.js; this only draws and wires. The editor is boards-editor.js.
 import { saveStatus } from "./autosave-queue.js";
 import { createBoardPreview } from "./board-preview.js";
-import { addEntry, createGapSaver, holdLine, pinBoard, removeEntry, restoreSchedule, deleteBoard, sentLine } from "./boards-flows.js";
+import { createGapSaver, createShowNowText, deleteBoard, holdLine, pinBoard, sentLine } from "./boards-flows.js";
 import {
   DAYS,
   DAY_LABELS,
   LAYOUT_NAMES,
   LIMITS,
   checkEntry,
+  checkGap,
   daysLabel,
   deleteWarning,
   entryLine,
@@ -102,9 +103,10 @@ export function createBoardsCard(deps) {
   const frameState = new Map(); // frame -> { schedule } the hub last answered with
   let askDelete = null; // board id with the inline delete panel open
   let deleteMessage = null; // { id, text }
-  let sentText = null; // { frame, text } after Show now was accepted
-  let changeView = null;
+  const showText = createShowNowText();
   let listSignature = "";
+  let scheduleSignature = "";
+  let labelCache = new Map();
   let days = new Set(["mon", "tue", "wed", "thu", "fri"]);
 
   const control = () => deps.getControl();
@@ -123,6 +125,45 @@ export function createBoardsCard(deps) {
     node.textContent = text || "";
     node.hidden = !text;
   };
+
+  // A control is rebuilt only when what it shows changed, and never while the owner has it
+  // focused or open (a poll must not close a picker or drop keyboard focus). A rebuild that
+  // had to wait is done when the control loses focus.
+  function patchSelect(select, options, signature, which) {
+    const keep = select.value;
+    const sameOptions = which.sig === signature;
+    if (sameOptions) return;
+    if (doc.activeElement === select) {
+      if (!which.waiting) {
+        which.waiting = true;
+        select.addEventListener("blur", () => {
+          which.waiting = false;
+          renderAll();
+        });
+      }
+      return;
+    }
+    which.sig = signature;
+    select.replaceChildren();
+    for (const { value, label } of options) {
+      const o = make(doc, "option", "", label);
+      o.value = value;
+      select.append(o);
+    }
+    if (options.some((o) => o.value === keep)) select.value = keep;
+    else if (options.length) select.value = options[0].value;
+  }
+
+  // Set a button's words (and its icon) only when the words change.
+  function setLabel(button, text, path) {
+    if (labelCache.get(button) === text) return;
+    labelCache.set(button, text);
+    button.textContent = text;
+    button.prepend(icon(doc, path));
+  }
+
+  const nowSelectState = { sig: null, waiting: false };
+  const formSelectState = { sig: null, waiting: false };
 
   // ---- the board list ---------------------------------------------------- //
 
@@ -227,42 +268,32 @@ export function createBoardsCard(deps) {
   function renderNow() {
     const c = control();
     const label = deps.frameLabel(frameId());
-    q.nowHead.textContent = `Show ${label} a board now`;
-    const keep = q.nowSelect.value;
-    q.nowSelect.replaceChildren();
-    for (const b of c.boards) {
-      const o = make(doc, "option", "", b.name);
-      o.value = b.id;
-      q.nowSelect.append(o);
-    }
-    if (c.boards.some((b) => b.id === keep)) q.nowSelect.value = keep;
+    const heading = `Show ${label} a board now`;
+    if (q.nowHead.textContent !== heading) q.nowHead.textContent = heading;
+    patchSelect(q.nowSelect, c.boards.map((b) => ({ value: b.id, label: b.name })), JSON.stringify(c.boards.map((b) => [b.id, b.name])), nowSelectState);
     const none = c.boards.length === 0;
     q.nowSelect.disabled = none;
-    q.nowShow.textContent = `Show on ${label} now`;
-    q.nowShow.prepend(icon(doc, ICONS.play));
+    setLabel(q.nowShow, `Show on ${label} now`, ICONS.play);
     const pin = frameData().pin;
     const pinned = Boolean(pin && pin.what === "board");
-    q.nowPin.textContent = pinned ? `Unpin from ${label}` : `Pin to ${label}`;
-    q.nowPin.prepend(icon(doc, ICONS.pin));
+    setLabel(q.nowPin, pinned ? `Unpin from ${label}` : `Pin to ${label}`, ICONS.pin);
     q.nowShow.disabled = none;
     q.nowPin.disabled = none && !pinned;
-    let text = holdLine(label);
-    if (sentText && sentText.frame === frameId()) text = sentText.text;
-    if (changeView && changeView.board) text = changeView.text;
-    q.nowText.textContent = text;
+    const text = showText.text(frameId(), deps.now(), holdLine(label));
+    if (q.nowText.textContent !== text) q.nowText.textContent = text;
   }
 
   async function showNow() {
     const board = selectedBoardId();
     if (!board) return;
     showError(q.nowError, "");
-    sentText = null;
+    showText.reset();
     const result = await deps.sendShowBoard(frameId(), board);
     if (result && !result.ok) {
       showError(q.nowError, result.error);
     } else if (result) {
       const hold = result.data && result.data.command ? result.data.command.hold_until : null;
-      sentText = { frame: frameId(), text: sentLine(deps.frameLabel(frameId()), hold, deps.clock) };
+      showText.sent(frameId(), sentLine(deps.frameLabel(frameId()), hold, deps.clock), hold ? Date.parse(hold) : null);
     }
     renderNow();
   }
@@ -294,10 +325,16 @@ export function createBoardsCard(deps) {
   function renderSchedule() {
     const c = control();
     const data = frameData();
-    q.scHead.textContent = `${deps.frameLabel(frameId())} schedule`;
-    q.scList.replaceChildren();
+    const heading = `${deps.frameLabel(frameId())} schedule`;
+    if (q.scHead.textContent !== heading) q.scHead.textContent = heading;
+    q.scAdd.disabled = c.boards.length === 0;
     q.scEmpty.hidden = data.schedule.length > 0;
+    renderFormBoards();
     const names = Object.fromEntries(c.boards.map((b) => [b.id, b.name]));
+    const signature = JSON.stringify([frameId(), data.schedule, names]);
+    if (signature === scheduleSignature) return;
+    scheduleSignature = signature;
+    q.scList.replaceChildren();
     for (const entry of data.schedule) {
       const li = make(doc, "li", "bd-entry");
       const top = make(doc, "div", "bd-head");
@@ -312,20 +349,19 @@ export function createBoardsCard(deps) {
       li.append(chips, make(doc, "div", "bd-sub", entryLine(entry)));
       q.scList.append(li);
     }
-    q.scAdd.disabled = c.boards.length === 0;
-    if (!q.scForm.hidden) renderFormBoards();
   }
 
   async function removeOne(id) {
     showError(q.scError, "");
-    const ctx = scheduleCtx();
-    const out = await removeEntry(id, ctx, deps.post);
+    const frame = frameId();
+    const boards = control().boards;
+    const out = await deps.writer.remove(frame, id);
     if (!out.ok) {
       showError(q.scError, out.message);
       return;
     }
     deps.toast("Removed from the schedule.", async () => {
-      const back = await restoreSchedule(ctx, out.undo, deps.post);
+      const back = await deps.writer.reinsert(frame, out.removed, boards);
       if (!back.ok) deps.toast(back.message);
       await deps.refreshControl();
     });
@@ -333,14 +369,8 @@ export function createBoardsCard(deps) {
   }
 
   function renderFormBoards() {
-    const keep = q.scBoard.value;
-    q.scBoard.replaceChildren();
-    for (const b of control().boards) {
-      const o = make(doc, "option", "", b.name);
-      o.value = b.id;
-      q.scBoard.append(o);
-    }
-    if (keep) q.scBoard.value = keep;
+    const boards = control().boards;
+    patchSelect(q.scBoard, boards.map((b) => ({ value: b.id, label: b.name })), JSON.stringify(boards.map((b) => [b.id, b.name])), formSelectState);
   }
 
   function renderDays() {
@@ -388,7 +418,7 @@ export function createBoardsCard(deps) {
       return;
     }
     showFormErrors([]);
-    const out = await addEntry(entry, scheduleCtx(), deps.post);
+    const out = await deps.writer.add(frameId(), entry, control().boards);
     if (!out.ok) {
       showFormErrors([out.message]);
       return;
@@ -405,8 +435,7 @@ export function createBoardsCard(deps) {
         frame,
         createGapSaver({
           frame,
-          schedule: () => ((control().frames[frame] || {}).schedule || []),
-          post: deps.post,
+          writer: deps.writer,
           onState: (s) => {
             gapStates.set(frame, s);
             if (s === "saved" || s === "idle") gapAsked.delete(frame);
@@ -456,6 +485,14 @@ export function createBoardsCard(deps) {
     const f = frameId();
     const next = gapSteps(shownGap(), direction);
     if (next === shownGap()) return;
+    // The page's own rule first: a gap above an alternation is refused here, in place, and
+    // the stepper keeps the value it has (sending it could only fail and leave Retry useless).
+    const check = checkGap(frameData().schedule, next);
+    if (!check.ok) {
+      gapErrors.set(f, check.error);
+      renderGapStatus();
+      return;
+    }
     gapAsked.set(f, next);
     gapErrors.delete(f);
     saverFor(f).set(next);
@@ -499,7 +536,7 @@ export function createBoardsCard(deps) {
     render: renderAll,
     // The change in flight for the chosen frame (a Show now), or null. Drawn under the button.
     onChange(view) {
-      changeView = view && view.action === "show_board" ? { ...view, board: true } : null;
+      showText.onChange(view);
       if (available()) renderNow();
     },
     flush: () => Promise.all([...gapSavers.values()].map((s) => s.flush())),

@@ -148,3 +148,44 @@ test("the editor hash is kept while the Frame tab shows, and falls back to Liste
   assert.deepEqual(resolveForBoards("#frame/office/boards/desk", { frame: true }), { screen: "frame", hash: "#frame/office/boards/desk" });
   assert.deepEqual(resolveForBoards("#frame/office/boards/desk", { frame: false }), { screen: "listen", hash: "#listen" });
 });
+
+// ---- leaving the editor with unsaved changes -------------------------------------- //
+
+import { guardLeave, normalizeEditorHash } from "../../roles/room_picker/files/site/nav-model.js";
+
+const HERE = { frame: "office", board: "desk" };
+
+test("guardLeave: every way out of a dirty editor is held, the editor's own hash is not", () => {
+  const out = [
+    "#frame/office",
+    "#frame",
+    "#frame/bedroom",
+    "#frame/bedroom/boards/desk",
+    "#frame/office/boards/glance",
+    "#frame/office/boards/new",
+    "#listen",
+    "#gallery",
+    "#gallery/folder/Landscapes",
+    "#climate",
+    "#settings",
+    "",
+  ];
+  for (const next of out) assert.equal(guardLeave({ here: HERE, dirty: true, nextHash: next }).allow, false, next);
+  assert.equal(guardLeave({ here: HERE, dirty: true, nextHash: "#frame/office/boards/desk" }).allow, true);
+});
+
+test("guardLeave: a clean editor, or no editor, never holds anything", () => {
+  assert.equal(guardLeave({ here: HERE, dirty: false, nextHash: "#listen" }).allow, true);
+  assert.equal(guardLeave({ here: null, dirty: true, nextHash: "#listen" }).allow, true);
+});
+
+test("normalizeEditorHash sends an unknown frame in an editor hash to the selected frame", () => {
+  const view = frameView("#frame/garage/boards/desk");
+  assert.equal(normalizeEditorHash(view, ["office", "bedroom"], "office"), "#frame/office/boards/desk");
+  assert.equal(normalizeEditorHash(frameView("#frame/bedroom/boards/new"), ["office", "bedroom"], "office"), null);
+  assert.equal(normalizeEditorHash(frameView("#frame/office"), ["office"], "office"), null);
+  // Until the frames are known there is nothing to compare with.
+  assert.equal(normalizeEditorHash(view, [], "office"), null);
+  assert.equal(normalizeEditorHash(view, ["office"], null), "#frame/office/boards/desk");
+  assert.equal(normalizeEditorHash(view, ["office", "bedroom"], "nightstand"), "#frame/office/boards/desk", "a selection that is not a known frame is not used");
+});

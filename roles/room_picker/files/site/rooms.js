@@ -109,13 +109,14 @@ import {
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
 import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
-import { climateTabVisible, frameTabVisible, frameView, garageTabVisible, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
 import { createLitterCard } from "./litter-card.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
 import { createCalendarsCard } from "./calendars-card.js";
 import { showBoardBody } from "./boards-model.js";
 import { FEED_POLL_MS, parseCalendars } from "./calendars-model.js";
+import { createCalendarLoader, createScheduleWriter } from "./boards-flows.js";
 import { parseLitterText, pollMs as litterPollMs } from "./litter-model.js";
 import {
   afterCommandPoll,
@@ -865,6 +866,33 @@ function applyHash() {
   syncViewer();
 }
 
+// Leaving the board editor with unsaved changes: every way out is a hash change (the Boards
+// link, a tab, another frame, the browser's Back), so one check here holds them all. The
+// address goes back to the editor and the editor asks "Discard changes?" first.
+function holdEditorLeave() {
+  if (PANEL_MODE || !boardEditor.active()) {
+    return false;
+  }
+  const here = boardEditor.here();
+  const next = window.location.hash;
+  if (guardLeave({ here, dirty: boardEditor.hasUnsaved(), nextHash: next }).allow) {
+    return false;
+  }
+  history.replaceState(null, "", boardEditorHash(here.frame, here.board === "new" ? null : here.board));
+  boardEditor.askLeave(next);
+  return true;
+}
+
+// While the editor has unsaved changes the browser asks before the page is closed or reloaded.
+function warnBeforeUnload(event) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+function setLeaveWarning(on) {
+  window[on ? "addEventListener" : "removeEventListener"]("beforeunload", warnBeforeUnload);
+}
+
 // The Frame tab has one sub-view, the board editor (#frame/<id>/boards/<board>). The hash
 // says which; the other Frame sections give way to it, and nothing else on the page changes.
 function syncFrameView() {
@@ -872,6 +900,15 @@ function syncFrameView() {
     return;
   }
   const view = state.screen === "frame" ? frameView(window.location.hash) : { kind: "main" };
+  // An editor hash that names a frame the page does not know is the selected frame's editor.
+  if (view.kind === "editor" && state.frameControl && state.frameControl.available) {
+    const fixed = normalizeEditorHash(view, frameIds(), state.selectedFrame);
+    if (fixed) {
+      history.replaceState(null, "", fixed);
+      syncFrameView();
+      return;
+    }
+  }
   const editing = view.kind === "editor";
   els.screens.frame.dataset.view = editing ? "editor" : "main";
   if (editing) {
@@ -929,6 +966,9 @@ function selectFrame(id) {
 // re-render the switcher and the frame-scoped controls and re-fetch that frame's
 // mirror and history, so every per-frame view follows the chosen frame.
 function onHashChange() {
+  if (holdEditorLeave()) {
+    return;
+  }
   applyHash();
   resolveSelectedFrame();
   renderFrameSwitcher();
@@ -4095,7 +4135,7 @@ function wireViewer() {
 }
 
 // Post one write to the admin service, returning { ok } or { ok:false, error }.
-async function postApi(path, body) {
+async function postApi(path, body, unreachable = "Could not reach the art service.") {
   const { url, init } = apiRequest(path, body);
   try {
     const response = await fetch(url, init);
@@ -4105,7 +4145,7 @@ async function postApi(path, body) {
     }
     return { ok: true, data: safeJsonParse(await response.text()) };
   } catch (err) {
-    return { ok: false, error: "Could not reach the art service." };
+    return { ok: false, error: unreachable };
   }
 }
 
@@ -5421,6 +5461,9 @@ async function writeGarage(obj) {
 // transport, the chosen frame and the change flow Next and Back already use.
 // --------------------------------------------------------------------------- //
 
+// What a write to the boards or calendars says when nothing answers.
+const HOUSE_UNREACHABLE = "Could not reach the house. Try again.";
+
 const boardsDeps = {
   document,
   window,
@@ -5428,7 +5471,15 @@ const boardsDeps = {
   getFrame: () => state.selectedFrame,
   frameLabel: (id) => frameRow(id).label,
   frameRows: () => frameList(state.frameControl, state.mirrors),
-  post: (path, body) => postApi(path, body),
+  post: (path, body) => postApi(path, body, HOUSE_UNREACHABLE),
+  writer: createScheduleWriter({
+    post: (path, body) => postApi(path, body, HOUSE_UNREACHABLE),
+    base: (frame) => {
+      const entry = state.frameControl && state.frameControl.frames ? state.frameControl.frames[frame] : null;
+      return { schedule: entry ? entry.schedule : [], gap: entry ? entry.gap : 5 };
+    },
+  }),
+  now: () => Date.now(),
   toast: (text, undo) => showToast(text, undo),
   refreshControl: () => refreshFrameControl(),
   sendShowBoard: async (frameId, boardId) => {
@@ -5446,7 +5497,7 @@ const boardsCard = createBoardsCard(boardsDeps);
 
 const calendarsApi = {
   document,
-  post: (path, body) => postApi(path, body),
+  post: (path, body) => postApi(path, body, HOUSE_UNREACHABLE),
   // A read through the same nginx route, with the same home-origin rule; never cached.
   get: async (path) => {
     try {
@@ -5461,7 +5512,7 @@ const calendarsCard = createCalendarsCard(calendarsApi);
 
 const boardEditor = createBoardEditor({
   ...boardsDeps,
-  loadCalendars: async () => {
+  calendarLoader: createCalendarLoader(async () => {
     const { status, text } = await calendarsApi.get("/api/boards/calendars");
     if (status === 403) {
       return { ok: false, message: "Calendars can only be used from the home Wi-Fi." };
@@ -5471,7 +5522,8 @@ const boardEditor = createBoardEditor({
     }
     const data = safeJsonParse(text);
     return { ok: true, rows: parseCalendars(data) };
-  },
+  }),
+  onDirty: (dirty) => setLeaveWarning(dirty),
   navigate: (hash, { replace }) => {
     if (replace) {
       history.replaceState(null, "", hash);

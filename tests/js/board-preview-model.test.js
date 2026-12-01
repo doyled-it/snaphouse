@@ -6,7 +6,7 @@ import { LAYOUT_RECTS } from "../../roles/room_picker/files/site/board-layouts.j
 import { BLOCKS, fits } from "../../roles/room_picker/files/site/boards-model.js";
 import {
   PRINTER_STATES,
-  PREVIEW_NOTE,
+  previewNote,
   boardTiles,
   tileView,
 } from "../../roles/room_picker/files/site/board-preview-model.js";
@@ -103,7 +103,8 @@ test("a stale block keeps its text under a yellow strip", () => {
 });
 
 test("sample values are invented and the note says it is a close copy", () => {
-  assert.match(PREVIEW_NOTE, /close copy/);
+  assert.match(previewNote("Office"), /close copy/);
+  assert.match(previewNote("Office"), /Show on Office now pushes the real thing\./);
   const all = BLOCKS.flatMap((b) => tileView(b, rect(fits(b, "small") ? "small" : "wide"), {}).lines.map((l) => l.text)).join(" ");
   assert.doesNotMatch(all, /@|https?:/);
 });

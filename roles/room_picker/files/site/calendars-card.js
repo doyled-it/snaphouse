@@ -10,6 +10,7 @@ import {
   addOutcome,
   checkLink,
   colorBody,
+  feedBlockedView,
   feedView,
   parseCalendars,
   parseFeedStatus,
@@ -51,6 +52,7 @@ export function createCalendarsCard(deps) {
   let confirming = null;
   let available = false; // the hub knows boards: the sections show
   let blocked = null; // the hub's sentence while it refuses the list (the tunnel)
+  let blockedShown = false; // that sentence is what the error line shows now
   let busy = false;
 
   function showError(text) {
@@ -119,7 +121,10 @@ export function createCalendarsCard(deps) {
 
   function renderBlocked() {
     q.form.hidden = blocked !== null;
-    if (blocked) showError(blocked);
+    if (blocked) {
+      showError(blocked);
+      blockedShown = true;
+    }
   }
 
   async function load() {
@@ -141,7 +146,12 @@ export function createCalendarsCard(deps) {
       } catch (_) {
         rows = [];
       }
-      if (!busy) showError("");
+      // An error from the owner's last action stays until their next one; only the
+      // "home Wi-Fi" line that this read put up itself goes when the read works again.
+      if (blockedShown) {
+        showError("");
+        blockedShown = false;
+      }
     }
     renderRows();
     renderBlocked();
@@ -149,20 +159,21 @@ export function createCalendarsCard(deps) {
 
   async function loadFeed() {
     let status = null;
+    let blockedFeed = false;
     try {
       const res = await deps.get("/api/boards/feed/status");
       status = res.status === 200 ? parseFeedStatus(res.text) : null;
+      blockedFeed = res.status === 403;
     } catch (_) {
       status = null;
     }
-    const view = feedView(status);
+    const view = blockedFeed ? feedBlockedView() : feedView(status);
     q.feedLine.textContent = view.line;
     q.feedLine.dataset.tone = view.tone;
     q.feedNote.textContent = view.note;
   }
 
-  async function add(event) {
-    event.preventDefault();
+  async function add() {
     if (busy) return;
     showError("");
     q.ok.hidden = true;
@@ -195,6 +206,7 @@ export function createCalendarsCard(deps) {
 
   async function removeRow(id) {
     confirming = null;
+    showError("");
     const body = removeBody(id);
     if (!body) return;
     const out = removeOutcome(await deps.post("/api/boards/calendars/remove", body));
@@ -210,6 +222,7 @@ export function createCalendarsCard(deps) {
   async function setColor(id, color) {
     const body = colorBody(id, color);
     if (!body) return;
+    showError("");
     const result = await deps.post("/api/boards/calendars/color", body);
     if (result.ok) {
       rows = parseCalendars(result.data);
@@ -221,7 +234,15 @@ export function createCalendarsCard(deps) {
   }
 
   function wire() {
-    q.form.addEventListener("submit", add);
+    // No <form>: a password field in a submitted form invites the browser's "Save password?"
+    // offer, which would keep the calendar link. A button and the Enter key do the same job.
+    q.go.addEventListener("click", add);
+    q.link.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        add();
+      }
+    });
     for (const b of q.kind.querySelectorAll("button")) {
       b.addEventListener("click", () => {
         kind = b.dataset.kind;

@@ -170,6 +170,12 @@ const OFF = {
   note: "The Claude block on a board stays empty until it is.",
 };
 
+// The status route refused the request (a 403 from the tunnel): the line is there, but it
+// cannot be read from here. Not the same as "not set up".
+export function feedBlockedView() {
+  return { tone: "off", line: "Claude usage can only be checked from the home Wi-Fi.", note: "" };
+}
+
 // A missing or malformed status (a 404 from a hub without the route) is "not set up".
 export function feedView(status) {
   if (!status || !status.configured) return OFF;

@@ -3,8 +3,9 @@
 // reads the house. It is a close copy of the frame, not pixel identical to it.
 import { LAYOUT_RECTS, STAGE } from "./board-layouts.js";
 
-export const PREVIEW_NOTE =
-  "A close copy of the frame at 5:3. The real frame is six colors on paper, and it shows time as of the last redraw.";
+export function previewNote(frameLabel) {
+  return `A close copy of the frame at 5:3. The real frame is six colors on paper, and it shows time as of the last redraw. Show on ${frameLabel} now pushes the real thing.`;
+}
 
 export const PRINTER_STATES = ["idle", "printing", "paused", "finished", "failed"];
 

@@ -144,3 +144,11 @@ test("feed view: fresh, stale, waiting and not set up (a 404 or a bad reply is n
 test("the feed is read once a minute while Settings shows", () => {
   assert.equal(FEED_POLL_MS, 60_000);
 });
+
+test("a refused feed status (the tunnel) is not 'not set up': it says the home Wi-Fi", async () => {
+  const { feedBlockedView } = await import("../../roles/room_picker/files/site/calendars-model.js");
+  const v = feedBlockedView();
+  assert.equal(v.line, "Claude usage can only be checked from the home Wi-Fi.");
+  assert.equal(v.tone, "off");
+  assert.notEqual(v.line, feedView(null).line);
+});

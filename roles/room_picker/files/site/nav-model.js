@@ -136,3 +136,28 @@ export function boardEditorHash(frame, board) {
   }
   return `#frame/${frame}/boards/${board}`;
 }
+
+// Unsaved changes in the board editor. Every way out of it is a hash change (the Boards
+// link, a tab, a frame, Back), so one rule holds them all: with changes pending, only the
+// editor's own hash is let through. `here` is { frame, board } of the open editor, or null.
+export function guardLeave({ here, dirty, nextHash }) {
+  if (!here || !dirty) {
+    return { allow: true };
+  }
+  const next = frameView(nextHash);
+  const same = next.kind === "editor" && next.frame === here.frame && next.board === here.board;
+  return { allow: same };
+}
+
+// An editor hash that names a frame the page does not know is the selected frame's editor
+// instead, so Show now and Back never use a frame that is not there. Null when the hash is
+// fine, or while the frames are not known yet.
+export function normalizeEditorHash(view, knownFrames, selected) {
+  if (!view || view.kind !== "editor" || !Array.isArray(knownFrames) || knownFrames.length === 0) {
+    return null;
+  }
+  if (knownFrames.includes(view.frame)) {
+    return null;
+  }
+  return boardEditorHash(knownFrames.includes(selected) ? selected : knownFrames[0], view.board === "new" ? null : view.board);
+}

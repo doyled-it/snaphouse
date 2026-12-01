@@ -338,6 +338,7 @@
             <h2 id="be-title" class="bd-page-title"></h2>
             <span class="save-status" data-status="board" role="status"></span>
           </div>
+          <div id="be-leave" class="bd-ask" role="alertdialog" aria-label="Unsaved changes" hidden></div>
           <div class="bd-editor-grid">
             <div class="bd-editor-side">
               <section class="section panel bd" aria-labelledby="be-pv-h">
@@ -868,22 +869,22 @@
           <p class="settings-note">Boards can show events from a Google or Proton calendar. The link works like a password, so it is shown once and never again.</p>
           <ul id="cal-list" class="bd-sched"></ul>
           <p id="cal-empty" class="settings-note" hidden>No calendars added yet.</p>
-          <form id="cal-form" class="bd-form" method="post" action="#settings" autocomplete="off">
+          <div id="cal-form" class="bd-form" autocomplete="off">
             <h3 class="bd-sub-h">Add a calendar</h3>
             <div id="cal-kind" class="seg" role="group" aria-label="Calendar provider">
               <button type="button" class="seg-btn" data-kind="google" aria-pressed="true">Google</button>
               <button type="button" class="seg-btn" data-kind="proton" aria-pressed="false">Proton</button>
             </div>
             <label class="bd-field"><span class="field-label">Calendar link</span>
-              <input id="cal-link" class="text" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2100" placeholder="Paste the private iCal link" /></label>
+              <input id="cal-link" class="text" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="2100" placeholder="Paste the private iCal link" /></label>
             <p id="cal-how" class="settings-note"></p>
             <div class="bd-row">
-              <button id="cal-go" class="btn bd-btn" type="submit">Add calendar</button>
+              <button id="cal-go" class="btn bd-btn" type="button">Add calendar</button>
               <span id="cal-ok" class="bd-ok" role="status" hidden></span>
             </div>
             <p class="settings-note">Adding works from the home Wi-Fi only.</p>
             <p id="cal-error" class="fs-error" role="alert" hidden></p>
-          </form>
+          </div>
         </section>
 
         <section id="feed-status" class="section panel bd" aria-labelledby="fd-h" hidden>

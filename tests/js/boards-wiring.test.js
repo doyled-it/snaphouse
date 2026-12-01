@@ -41,11 +41,25 @@ test("the calendar link is read once, sent through addBody and cleared in a fina
   for (const file of NEW.filter((f) => f !== "calendars-card.js" && f !== "calendars-model.js")) {
     assert.doesNotMatch(read(file), /\blink:/, `${file} builds a link body`);
   }
-  const html = read("index.html");
-  assert.match(html, /id="cal-link"[^>]*type="password"|type="password"[^>]*id="cal-link"/);
-  assert.match(html, /id="cal-link"[^>]*autocomplete="off"/);
   // The field's value is never written to the DOM as text.
   assert.doesNotMatch(src, /textContent\s*=\s*[^;]*link/);
+});
+
+test("the link field has no form around it and asks the browser to keep nothing", () => {
+  const html = read("index.html");
+  const start = html.indexOf('id="calendars"');
+  const section = html.slice(start, html.indexOf('id="feed-status"'));
+  // A password field in a submitted <form> invites Chrome's "Save password?" offer, which would
+  // keep the calendar link. A button and the Enter key do the job instead.
+  assert.doesNotMatch(section, /<form\b/);
+  assert.doesNotMatch(section, /type="submit"/);
+  const input = section.match(/<input id="cal-link"[^>]*>/)[0];
+  assert.match(input, /type="password"/);
+  assert.match(input, /autocomplete="new-password"/);
+  assert.doesNotMatch(input, /name=/);
+  const card = read("calendars-card.js");
+  assert.doesNotMatch(card, /addEventListener\("submit"/);
+  assert.match(card, /event\.key === "Enter"/);
 });
 
 test("rooms.js shows boards on phone and desktop only, and polls the feed through page-timers", () => {
@@ -85,4 +99,29 @@ test("UI copy never says hub, API, seq, ICS or MQTT, and no new file has an em d
 test("the board editor hash is kept: no new top-level tab", () => {
   const html = read("index.html");
   assert.equal((html.match(/class="tab"/g) || []).length, 7);
+});
+
+test("a calendar or board write that cannot reach the house says so, not 'the art service'", () => {
+  const src = read("rooms.js");
+  assert.match(src, /const HOUSE_UNREACHABLE = "Could not reach the house\. Try again\.";/);
+  assert.match(src, /async function postApi\(path, body, unreachable = "Could not reach the art service\."\)/);
+  const uses = src.match(/postApi\(path, body, HOUSE_UNREACHABLE\)/g) || [];
+  assert.ok(uses.length >= 3, "the board writes, the schedule writer and the calendar writes pass the neutral sentence");
+});
+
+test("every way out of a dirty editor goes through the hash guard, and the page warns before unload", () => {
+  const src = read("rooms.js");
+  assert.match(src, /function onHashChange\(\) \{\s*if \(holdEditorLeave\(\)\) \{\s*return;/);
+  assert.match(src, /guardLeave\(\{ here, dirty: boardEditor\.hasUnsaved\(\), nextHash: next \}\)/);
+  assert.match(src, /boardEditor\.askLeave\(next\)/);
+  assert.match(src, /onDirty: \(dirty\) => setLeaveWarning\(dirty\)/);
+  assert.match(src, /window\[on \? "addEventListener" : "removeEventListener"\]\("beforeunload", warnBeforeUnload\)/);
+  // The tabs and the frame switcher navigate by hash, so the same guard holds them.
+  assert.match(src, /window\.location\.hash = `#frame\/\$\{row\.id\}`/);
+});
+
+test("an editor hash naming an unknown frame is rewritten to the selected frame", () => {
+  const src = read("rooms.js");
+  assert.match(src, /normalizeEditorHash\(view, frameIds\(\), state\.selectedFrame\)/);
+  assert.match(src, /history\.replaceState\(null, "", fixed\)/);
 });

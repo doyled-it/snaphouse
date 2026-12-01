@@ -4,8 +4,8 @@
 // in boards-flows.js and the drawing of the preview in board-preview.js.
 import { LAYOUT_RECTS } from "./board-layouts.js";
 import { createBoardPreview } from "./board-preview.js";
-import { PREVIEW_NOTE, PRINTER_STATES } from "./board-preview-model.js";
-import { deleteBoard, holdLine, saveBoard, sentLine } from "./boards-flows.js";
+import { PRINTER_STATES, previewNote } from "./board-preview-model.js";
+import { createShowNowText, deleteBoard, editorHoldLine, editorSentLine, saveBoard } from "./boards-flows.js";
 import {
   BLOCK_NAMES,
   LAYOUT_NAMES,
@@ -71,17 +71,28 @@ export function createBoardEditor(deps) {
     del: $("be-delete"),
     ask: $("be-delete-ask"),
     error: $("be-error"),
+    leave: $("be-leave"),
   };
   const preview = createBoardPreview(doc, q.preview, deps.window);
 
   let ed = null; // the board being edited
-  let changeView = null;
-  let sentText = null;
+  const showText = createShowNowText();
   let statusTimer = null;
+  let reportedDirty = false;
+  const nowMs = () => (deps.now ? deps.now() : Date.now());
 
   const control = () => deps.getControl();
   const dirty = () => ed && ed.draft && JSON.stringify(ed.draft) !== ed.base;
   const isNew = () => ed && ed.boardId === "new";
+
+  // Tell the page when there are unsaved changes, so it can warn before the tab closes.
+  function syncDirty() {
+    const now = Boolean(ed && ed.draft && dirty());
+    if (now !== reportedDirty) {
+      reportedDirty = now;
+      if (deps.onDirty) deps.onDirty(now);
+    }
+  }
 
   function showError(text) {
     q.error.textContent = text || "";
@@ -106,10 +117,12 @@ export function createBoardEditor(deps) {
     // Already editing this board: a poll of the frame-control document never redraws it.
     if (ed && ed.key === key && ed.draft) return;
     if (!ed || ed.key !== key) {
-      ed = { key, frame: view.frame, boardId: view.board, draft: null, base: "", sel: 0, printerState: "printing", askDelete: false, calendars: null, calendarsError: null };
-      sentText = null;
+      ed = { key, frame: view.frame, boardId: view.board, draft: null, base: "", sel: 0, printerState: "printing" };
+      showText.reset();
+      deps.calendarLoader.reset();
       showError("");
       q.ask.hidden = true;
+      q.leave.hidden = true;
     }
     const c = control();
     if (!ed.draft && c && c.boardsAvailable) {
@@ -125,19 +138,6 @@ export function createBoardEditor(deps) {
       }
     }
     render();
-  }
-
-  function loadCalendarsOnce() {
-    if (ed.calendars || ed.calendarsLoading) return;
-    ed.calendarsLoading = true;
-    const key = ed.key;
-    deps.loadCalendars().then((out) => {
-      if (!ed || ed.key !== key) return;
-      ed.calendarsLoading = false;
-      if (out.ok) ed.calendars = out.rows;
-      else ed.calendarsError = out.message;
-      renderOptions();
-    });
   }
 
   // ---- drawing -------------------------------------------------------------- //
@@ -158,7 +158,7 @@ export function createBoardEditor(deps) {
     renderSlots();
     renderOptions();
     renderPreview();
-    q.pvNote.textContent = PREVIEW_NOTE;
+    q.pvNote.textContent = previewNote(label);
     q.save.textContent = isNew() ? "Create board" : "Save board";
     q.save.disabled = !dirty();
     q.del.hidden = isNew();
@@ -167,13 +167,13 @@ export function createBoardEditor(deps) {
     q.show.prepend(icon(doc, ICONS.play));
     q.show.disabled = isNew() || dirty();
     renderShowText();
+    syncDirty();
   }
 
   function renderShowText() {
-    let text = holdLine(deps.frameLabel(ed.frame));
+    let text;
     if (isNew() || (ed.draft && dirty())) text = "Save the board first, then show it on the frame.";
-    else if (sentText && sentText.frame === ed.frame) text = sentText.text;
-    if (changeView && changeView.board && !dirty()) text = changeView.text;
+    else text = showText.text(ed.frame, nowMs(), editorHoldLine());
     q.showText.textContent = text;
   }
 
@@ -261,17 +261,27 @@ export function createBoardEditor(deps) {
   }
 
   function calendarOptions(slot, choice, note) {
-    loadCalendarsOnce();
+    const loader = deps.calendarLoader;
+    // One read when the editor opens; a failure is remembered and only Try again reads again.
+    loader.ensure(renderOptions);
+    const { rows, error, loading } = loader.state();
     q.options.append(make(doc, "div", "field-label", "Which calendars"));
-    if (ed.calendarsError) {
-      note(ed.calendarsError);
+    if (error) {
+      note(error);
+      const again = make(doc, "button", "link-btn", "Try again");
+      again.type = "button";
+      again.addEventListener("click", () => {
+        loader.retry(renderOptions);
+        renderOptions();
+      });
+      q.options.append(again);
       return;
     }
-    if (!ed.calendars) {
+    if (!rows || loading) {
       note("Looking for calendars.");
       return;
     }
-    if (ed.calendars.length === 0) {
+    if (rows.length === 0) {
       note("No calendars added yet.");
       const link = make(doc, "a", "link-btn", "Add one under Settings");
       link.href = "#settings";
@@ -280,17 +290,17 @@ export function createBoardEditor(deps) {
     }
     const all = slot.options.calendars === null;
     const allBox = checkRow("All calendars", all, (checked) => {
-      slot.options = { calendars: checked ? null : ed.calendars.map((r) => r.id) };
+      slot.options = { calendars: checked ? null : rows.map((r) => r.id) };
       touched();
     });
     q.options.append(allBox);
-    for (const row of ed.calendars) {
+    for (const row of rows) {
       const on = all || slot.options.calendars.includes(row.id);
       const box = checkRow(rowLabel(row), on, (checked) => {
-        const set = new Set(slot.options.calendars === null ? ed.calendars.map((r) => r.id) : slot.options.calendars);
+        const set = new Set(slot.options.calendars === null ? rows.map((r) => r.id) : slot.options.calendars);
         if (checked) set.add(row.id);
         else set.delete(row.id);
-        slot.options = { calendars: ed.calendars.map((r) => r.id).filter((id) => set.has(id)) };
+        slot.options = { calendars: rows.map((r) => r.id).filter((id) => set.has(id)) };
         touched();
       });
       box.querySelector("input").disabled = all;
@@ -416,6 +426,7 @@ export function createBoardEditor(deps) {
           return;
         }
         await deps.refreshControl();
+        discard();
         deps.navigate(`#frame/${ed.frame}`, { replace: false });
       });
       row.append(go);
@@ -425,14 +436,14 @@ export function createBoardEditor(deps) {
   }
 
   async function showNow() {
-    sentText = null;
+    showText.reset();
     showError("");
     const result = await deps.sendShowBoard(ed.frame, ed.boardId);
     if (result && !result.ok) {
       showError(result.error);
     } else if (result) {
       const hold = result.data && result.data.command ? result.data.command.hold_until : null;
-      sentText = { frame: ed.frame, text: sentLine(deps.frameLabel(ed.frame), hold, deps.clock) };
+      showText.sent(ed.frame, editorSentLine(), hold ? Date.parse(hold) : null);
     }
     renderShowText();
   }
@@ -445,10 +456,44 @@ export function createBoardEditor(deps) {
       q.save.disabled = !dirty();
       q.show.disabled = isNew() || dirty();
       renderShowText();
+      syncDirty();
     });
     q.save.addEventListener("click", save);
     q.del.addEventListener("click", askDelete);
     q.show.addEventListener("click", showNow);
+  }
+
+  // Leaving with unsaved changes: ask first. Nothing is lost until the owner says Discard.
+  function askLeave(target) {
+    if (!ed || !dirty()) {
+      deps.navigate(target, { replace: false });
+      return;
+    }
+    q.leave.replaceChildren();
+    q.leave.append(make(doc, "p", "", "Discard changes? This board has changes that are not saved."));
+    const row = make(doc, "div", "bd-row");
+    const go = make(doc, "button", "btn bd-btn", "Discard");
+    go.type = "button";
+    go.addEventListener("click", () => {
+      discard();
+      deps.navigate(target, { replace: false });
+    });
+    const keep = make(doc, "button", "btn btn-ghost bd-btn", "Keep editing");
+    keep.type = "button";
+    keep.addEventListener("click", () => {
+      q.leave.hidden = true;
+    });
+    row.append(go, keep);
+    q.leave.append(row);
+    q.leave.hidden = false;
+    keep.focus();
+  }
+
+  // Drop the unsaved changes: the draft goes back to what was last saved.
+  function discard() {
+    if (ed && ed.draft) ed.draft = JSON.parse(ed.base);
+    q.leave.hidden = true;
+    syncDirty();
   }
 
   return {
@@ -456,12 +501,16 @@ export function createBoardEditor(deps) {
     open,
     close() {
       ed = null;
+      syncDirty();
     },
     // The editor is showing (a board named by the hash), so the page leaves it be.
     active: () => ed !== null,
+    here: () => (ed ? { frame: ed.frame, board: ed.boardId } : null),
     hasUnsaved: () => Boolean(ed && dirty()),
+    askLeave,
+    discard,
     onChange(view) {
-      changeView = view && view.action === "show_board" ? { ...view, board: true } : null;
+      showText.onChange(view);
       if (ed && ed.draft) renderShowText();
     },
   };
