@@ -532,3 +532,9 @@ test("the pin summary names a pinned board and keeps the other pins as they were
 test("framePinBody still refuses a board (a board pin has its own body)", () => {
   assert.equal(framePinBody("office", "board", "1h"), null);
 });
+
+test("repinBody puts a board pin back with its board id", () => {
+  const pin = { what: "board", piece: null, board: "desk", until: null, seq: 2, setAt: null };
+  assert.deepEqual(repinBody("office", pin, 0), { frame: "office", what: "board", board: "desk", duration: "forever" });
+  assert.equal(repinBody("office", { ...pin, board: null }, 0), null);
+});

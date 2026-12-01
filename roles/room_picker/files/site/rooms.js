@@ -66,6 +66,7 @@ import {
   frameList,
   frameUrls,
   artCommandBody,
+  clock12FromIso,
   frameQuietHoursBody,
   effectiveQuietHours,
   quietOverrideFromFields,
@@ -108,8 +109,13 @@ import {
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
 import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
-import { climateTabVisible, frameTabVisible, garageTabVisible, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { climateTabVisible, frameTabVisible, frameView, garageTabVisible, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
 import { createLitterCard } from "./litter-card.js";
+import { createBoardsCard } from "./boards-card.js";
+import { createBoardEditor } from "./boards-editor.js";
+import { createCalendarsCard } from "./calendars-card.js";
+import { showBoardBody } from "./boards-model.js";
+import { FEED_POLL_MS, parseCalendars } from "./calendars-model.js";
 import { parseLitterText, pollMs as litterPollMs } from "./litter-model.js";
 import {
   afterCommandPoll,
@@ -577,6 +583,9 @@ async function start() {
   wireClimate();
   wireGarage();
   litterCard.wire();
+  boardsCard.wire();
+  boardEditor.wire();
+  calendarsCard.wire();
   wireGalleryHomeLinks();
   renderDevices();
   resolveSelectedFrame();
@@ -619,6 +628,7 @@ async function start() {
   timers.add(climateTick, CLIMATE_MS);
   timers.add(garageTick, GARAGE_MS);
   timers.add(litterTick, LITTER_MS);
+  timers.add(refreshCalendars, FEED_POLL_MS);
   timers.start();
 
   // The URL hash is the screen and the chosen frame: Back, forward, and a shared
@@ -735,6 +745,9 @@ function showScreen(name) {
   if (screen === "litter" && changed) {
     refreshLitter();
   }
+  if (screen === "settings" && changed) {
+    refreshCalendars();
+  }
 }
 
 function syncEverythingOff() {
@@ -847,8 +860,25 @@ function applyHash() {
     history.replaceState(null, "", hash);
   }
   showScreen(screen);
+  syncFrameView();
   syncGalleryFolder();
   syncViewer();
+}
+
+// The Frame tab has one sub-view, the board editor (#frame/<id>/boards/<board>). The hash
+// says which; the other Frame sections give way to it, and nothing else on the page changes.
+function syncFrameView() {
+  if (PANEL_MODE) {
+    return;
+  }
+  const view = state.screen === "frame" ? frameView(window.location.hash) : { kind: "main" };
+  const editing = view.kind === "editor";
+  els.screens.frame.dataset.view = editing ? "editor" : "main";
+  if (editing) {
+    boardEditor.open(view);
+  } else {
+    boardEditor.close();
+  }
 }
 
 // The known frame ids (from the parsed frame-control document), and whether the
@@ -1505,17 +1535,31 @@ function renderFrameControl() {
   // Keep showing (Frame screen): the chosen frame's own pin. One button that
   // becomes Unpin; gone when the hub has no frame-control document.
   const pin = selectedFramePin();
-  const control = pinControlState(fc, pinSummary(pin, Date.now()) ? pin : null, state.frameShowing.isArt);
+  const boardNames = fc && fc.boards ? Object.fromEntries(fc.boards.map((b) => [b.id, b.name])) : null;
+  const control = pinControlState(fc, pinSummary(pin, Date.now(), boardNames) ? pin : null, state.frameShowing.isArt);
   frameControlVisible = control.visible;
   els.keepToggle.textContent = control.label;
   els.keepToggle.classList.toggle("danger", control.pinned);
   els.keepToggle.dataset.pinned = control.pinned ? "1" : "0";
-  const summary = control.pinned ? pinSummary(pin, Date.now()) : null;
+  const summary = control.pinned ? pinSummary(pin, Date.now(), boardNames) : null;
   els.pinStatus.hidden = !summary;
   els.pinStatus.textContent = summary || "";
   updateSections();
 
   renderFrameArt();
+
+  // Boards (phone and desktop only; the wall panel's subset is its own screen).
+  if (!PANEL_MODE) {
+    boardsCard.render();
+    syncFrameView();
+    const boardsOn = Boolean(fc && fc.boardsAvailable);
+    calendarsCard.setAvailable(boardsOn);
+    // Settings was opened before the document arrived: read the calendars once it says boards exist.
+    if (boardsOn && !calendarsRead) {
+      calendarsRead = true;
+      refreshCalendars();
+    }
+  }
 
   // Frame settings (Frame screen).
   els.fsUnavailable.hidden = available;
@@ -4091,11 +4135,13 @@ async function runArtCommand(action, piece) {
 
 // Post one rotation command and track it. Returns the post result, or null when
 // the frame id or action is not one the page may send.
-async function sendFrameCommand(frameId, action, piece) {
-  const body = artCommandBody(frameId, action, piece);
+async function sendFrameCommand(frameId, action, piece, board = null) {
+  // Show a board is the same send and confirm flow; it names the board, not a picture.
+  const body = action === "show_board" ? showBoardBody(frameId, board) : artCommandBody(frameId, action, piece);
   if (!body) {
     return null;
   }
+  const boardName = action === "show_board" ? ((state.frameControl && state.frameControl.boards) || []).find((b) => b.id === board) : null;
   if (!state.artIndex) {
     refreshLibrary();
   }
@@ -4104,6 +4150,7 @@ async function sendFrameCommand(frameId, action, piece) {
     action,
     seq: null,
     targetId: action === "show" ? piece : null,
+    label: boardName ? boardName.name : null,
     nowMs: Date.now(),
   });
   state.change = started;
@@ -4192,6 +4239,8 @@ function currentChangeView() {
 
 function renderChange() {
   const view = currentChangeView();
+  boardsCard.onChange(view);
+  boardEditor.onChange(view);
   const box = els.frameChange;
   box.hidden = !view;
   els.frameNext.removeAttribute("aria-busy");
@@ -5362,6 +5411,84 @@ async function writeGarage(obj) {
   }
   clearFieldError(garageEls.settingsError);
   applyGarage(doc);
+}
+
+// --------------------------------------------------------------------------- //
+// Boards: whole-frame screens built from blocks (Frame tab), their editor, and the
+// calendars and Claude usage line under Settings. The rules are in boards-model.js,
+// calendars-model.js and boards-flows.js; the drawing is in boards-card.js,
+// boards-editor.js and calendars-card.js. This part only gives them the page's
+// transport, the chosen frame and the change flow Next and Back already use.
+// --------------------------------------------------------------------------- //
+
+const boardsDeps = {
+  document,
+  window,
+  getControl: () => state.frameControl,
+  getFrame: () => state.selectedFrame,
+  frameLabel: (id) => frameRow(id).label,
+  frameRows: () => frameList(state.frameControl, state.mirrors),
+  post: (path, body) => postApi(path, body),
+  toast: (text, undo) => showToast(text, undo),
+  refreshControl: () => refreshFrameControl(),
+  sendShowBoard: async (frameId, boardId) => {
+    const result = await sendFrameCommand(frameId, "show_board", null, boardId);
+    refreshFrame();
+    return result || { ok: false, error: "That board cannot be shown." };
+  },
+  unpin: () => unpinFrame(),
+  clock: (iso) => clock12FromIso(iso),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id),
+};
+
+const boardsCard = createBoardsCard(boardsDeps);
+
+const calendarsApi = {
+  document,
+  post: (path, body) => postApi(path, body),
+  // A read through the same nginx route, with the same home-origin rule; never cached.
+  get: async (path) => {
+    try {
+      const response = await fetch(path, { cache: "no-store" });
+      return { status: response.status, text: await response.text() };
+    } catch (_) {
+      return { status: 0, text: "" };
+    }
+  },
+};
+const calendarsCard = createCalendarsCard(calendarsApi);
+
+const boardEditor = createBoardEditor({
+  ...boardsDeps,
+  loadCalendars: async () => {
+    const { status, text } = await calendarsApi.get("/api/boards/calendars");
+    if (status === 403) {
+      return { ok: false, message: "Calendars can only be used from the home Wi-Fi." };
+    }
+    if (status !== 200) {
+      return { ok: false, message: "The calendars could not be read right now." };
+    }
+    const data = safeJsonParse(text);
+    return { ok: true, rows: parseCalendars(data) };
+  },
+  navigate: (hash, { replace }) => {
+    if (replace) {
+      history.replaceState(null, "", hash);
+      applyHash();
+    } else {
+      window.location.hash = hash;
+    }
+  },
+});
+
+let calendarsRead = false;
+
+function refreshCalendars() {
+  if (PANEL_MODE || state.screen !== "settings") {
+    return;
+  }
+  calendarsCard.refresh(Boolean(state.frameControl && state.frameControl.boardsAvailable));
 }
 
 // --------------------------------------------------------------------------- //

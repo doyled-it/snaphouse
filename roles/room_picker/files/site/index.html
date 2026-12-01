@@ -149,6 +149,82 @@
           </div>
         </section>
 
+
+        <!-- Boards: whole-frame screens built from blocks, scheduled per frame. Shown only
+             while the hub knows boards. The list, the schedule and the gap follow the
+             chosen frame; Show now and Pin act on it. -->
+        <section id="boards" class="section panel bd" aria-labelledby="bd-h" hidden>
+          <div class="bd-head">
+            <h2 id="bd-h" class="bd-title">Boards</h2>
+            <a id="bd-new" class="btn btn-small bd-btn" href="#frame">
+              <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>New board</a>
+          </div>
+          <p class="settings-note">A board fills the whole frame. Build it once, then schedule it on either frame.</p>
+          <ul id="bd-list" class="bd-boards"></ul>
+          <p id="bd-empty" class="settings-note" hidden>No boards yet. Tap New board to make one.</p>
+          <p id="bd-error" class="fs-error" role="alert" hidden></p>
+        </section>
+
+        <section id="boards-now" class="section panel bd" aria-labelledby="bn-h" hidden>
+          <h2 id="bn-h" class="bd-title"></h2>
+          <div class="bd-row">
+            <select id="bn-select" class="select bd-select" aria-label="Board"></select>
+            <button id="bn-show" class="btn bd-btn" type="button"></button>
+            <button id="bn-pin" class="btn btn-ghost bd-btn" type="button"></button>
+          </div>
+          <p id="bn-text" class="settings-note" role="status"></p>
+          <p id="bn-error" class="fs-error" role="alert" hidden></p>
+        </section>
+
+        <section id="schedule" class="section panel bd" aria-labelledby="sc-h" hidden>
+          <div class="bd-head">
+            <h2 id="sc-h" class="bd-title"></h2>
+            <button id="sc-add" class="btn btn-small bd-btn" type="button">
+              <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add entry</button>
+          </div>
+          <p class="settings-note">Outside every window the frame shows art as it does now.</p>
+          <ul id="sc-list" class="bd-sched"></ul>
+          <p id="sc-empty" class="settings-note" hidden>Nothing scheduled yet.</p>
+          <form id="sc-form" class="bd-form" hidden>
+            <h3 class="bd-sub-h">New entry</h3>
+            <label class="bd-field"><span class="field-label">Board</span><select id="sc-board" class="select"></select></label>
+            <div class="bd-field"><span class="field-label" id="sc-days-l">Days</span><div id="sc-days" class="bd-days" role="group" aria-labelledby="sc-days-l"></div></div>
+            <div class="bd-row">
+              <label class="bd-field"><span class="field-label">From</span><input id="sc-start" class="text time-input" type="time" value="09:00" /></label>
+              <label class="bd-field"><span class="field-label">To</span><input id="sc-end" class="text time-input" type="time" value="12:00" /></label>
+            </div>
+            <label class="bd-check"><input id="sc-alt" type="checkbox" /> Alternate with art</label>
+            <div id="sc-alt-row" class="bd-row" hidden>
+              <span>Switch between board and art every</span>
+              <input id="sc-alt-n" class="text bd-num" type="number" inputmode="numeric" min="5" max="240" step="5" value="20" aria-label="Minutes" />
+              <span>min</span>
+            </div>
+            <div id="sc-errors"></div>
+            <div class="bd-row">
+              <button id="sc-go" class="btn bd-btn" type="submit">Add to schedule</button>
+              <button id="sc-cancel" class="btn btn-ghost bd-btn" type="button">Cancel</button>
+            </div>
+          </form>
+          <p id="sc-error" class="fs-error" role="alert" hidden></p>
+        </section>
+
+        <section id="gap" class="section panel bd" aria-labelledby="gp-h" hidden>
+          <div class="group-head">
+            <h2 id="gp-h" class="bd-title">Minimum time between redraws</h2>
+            <span class="save-status" data-status="gap" role="status"></span>
+          </div>
+          <p class="settings-note">The frame flashes for about 25 seconds on every redraw, so boards redraw no more often than this. A garage door opening or a failed print ignores it. Quiet hours still hold.</p>
+          <div class="bd-row">
+            <div class="bd-stepper">
+              <button id="gp-less" type="button" aria-label="Shorter">-</button>
+              <output id="gp-value" aria-live="polite"></output>
+              <button id="gp-more" type="button" aria-label="Longer">+</button>
+            </div>
+            <span class="settings-note">5 to 60</span>
+          </div>
+          <p id="gp-error" class="fs-error" role="alert" hidden></p>
+        </section>
+
         <!-- Per-frame art: which folders this frame rotates and how often. -->
         <section id="rotation" class="section panel frame-art" aria-labelledby="frame-art-h" hidden>
           <div class="group-head">
@@ -251,6 +327,52 @@
                      placeholder="San Diego, CA"
                      maxlength="100" autocomplete="off" />
               <p id="fs-weather-error" class="fs-error" role="alert" hidden></p>
+            </div>
+          </div>
+        </section>
+        <!-- The board editor: a view inside the Frame tab, at #frame/<id>/boards/<board>. -->
+        <section id="board-editor" class="bd-editor" aria-label="Board editor">
+          <div class="bd-head">
+            <a id="be-back" class="btn btn-ghost btn-small bd-btn" href="#frame">
+              <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg>Boards</a>
+            <h2 id="be-title" class="bd-page-title"></h2>
+            <span class="save-status" data-status="board" role="status"></span>
+          </div>
+          <div class="bd-editor-grid">
+            <div class="bd-editor-side">
+              <section class="section panel bd" aria-labelledby="be-pv-h">
+                <div class="bd-head"><h2 id="be-pv-h" class="bd-title">Preview</h2><span class="settings-note">Tap a slot to choose its block</span></div>
+                <div id="be-preview" class="bd-preview"></div>
+                <p id="be-pv-note" class="settings-note"></p>
+                <div class="bd-row">
+                  <button id="be-show" class="btn bd-btn" type="button"></button>
+                  <span id="be-show-text" class="settings-note" role="status"></span>
+                </div>
+              </section>
+            </div>
+            <div class="bd-editor-main">
+              <section class="section panel bd">
+                <label class="bd-field"><span class="field-label">Name</span>
+                  <input id="be-name" class="text" type="text" maxlength="40" autocomplete="off" placeholder="Desk day" /></label>
+              </section>
+              <section class="section panel bd" aria-labelledby="be-layout-h">
+                <h2 id="be-layout-h" class="bd-title">Layout</h2>
+                <div id="be-layouts" class="bd-layouts" role="group" aria-labelledby="be-layout-h"></div>
+                <p id="be-layout-note" class="settings-note"></p>
+              </section>
+              <section class="section panel bd" aria-labelledby="be-blocks-h">
+                <h2 id="be-blocks-h" class="bd-title">Blocks</h2>
+                <div id="be-slots" class="bd-slots"></div>
+              </section>
+              <section id="be-options" class="section panel bd" aria-live="polite"></section>
+              <section class="section panel bd">
+                <div class="bd-row">
+                  <button id="be-save" class="btn bd-btn" type="button">Save board</button>
+                  <button id="be-delete" class="btn btn-ghost bd-btn bd-danger" type="button" hidden>Delete</button>
+                </div>
+                <div id="be-delete-ask" class="bd-ask" hidden></div>
+                <p id="be-error" class="fs-error" role="alert" hidden></p>
+              </section>
             </div>
           </div>
         </section>
@@ -737,6 +859,37 @@
           <p id="lts-note" class="settings-note">Sign-in works from the house Wi-Fi only. Your password is sent once and is not kept.</p>
           <p id="lts-error" class="fs-error" role="alert" hidden></p>
           <p id="lts-ok" class="ga-sent" role="status" hidden></p>
+        </section>
+
+        <!-- Calendars: Google or Proton links the boards read. A link works like a password:
+             it is sent once and never shown again. Shown only while the hub knows boards. -->
+        <section id="calendars" class="section panel bd" aria-labelledby="cal-h" hidden>
+          <h2 id="cal-h" class="bd-title">Calendars</h2>
+          <p class="settings-note">Boards can show events from a Google or Proton calendar. The link works like a password, so it is shown once and never again.</p>
+          <ul id="cal-list" class="bd-sched"></ul>
+          <p id="cal-empty" class="settings-note" hidden>No calendars added yet.</p>
+          <form id="cal-form" class="bd-form" method="post" action="#settings" autocomplete="off">
+            <h3 class="bd-sub-h">Add a calendar</h3>
+            <div id="cal-kind" class="seg" role="group" aria-label="Calendar provider">
+              <button type="button" class="seg-btn" data-kind="google" aria-pressed="true">Google</button>
+              <button type="button" class="seg-btn" data-kind="proton" aria-pressed="false">Proton</button>
+            </div>
+            <label class="bd-field"><span class="field-label">Calendar link</span>
+              <input id="cal-link" class="text" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2100" placeholder="Paste the private iCal link" /></label>
+            <p id="cal-how" class="settings-note"></p>
+            <div class="bd-row">
+              <button id="cal-go" class="btn bd-btn" type="submit">Add calendar</button>
+              <span id="cal-ok" class="bd-ok" role="status" hidden></span>
+            </div>
+            <p class="settings-note">Adding works from the home Wi-Fi only.</p>
+            <p id="cal-error" class="fs-error" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section id="feed-status" class="section panel bd" aria-labelledby="fd-h" hidden>
+          <h2 id="fd-h" class="bd-title">Claude usage</h2>
+          <p id="fd-line" class="bd-status" role="status"></p>
+          <p id="fd-note" class="settings-note"></p>
         </section>
 
         <!-- Machines that stopped answering or failed a check, with the plain reason. -->

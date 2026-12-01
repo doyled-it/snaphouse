@@ -1812,6 +1812,9 @@ export function repinBody(frame, pin, nowMs) {
       duration = "morning";
     }
   }
+  if (pin.what === "board") {
+    return isValidFrameId(frame) && typeof pin.board === "string" && pin.board ? { frame, what: "board", board: pin.board, duration } : null;
+  }
   return framePinBody(frame, pin.what, duration);
 }
 
@@ -1846,7 +1849,7 @@ function clockMinutes(value) {
 // The 12-hour clock ("4:12") read straight off an ISO string's time part, so it
 // shows the frame's own local time without a timezone round-trip, or null when
 // the string carries no usable time. Shared with the mirror's "Updated" caption.
-function clock12FromIso(iso) {
+export function clock12FromIso(iso) {
   if (typeof iso !== "string") {
     return null;
   }

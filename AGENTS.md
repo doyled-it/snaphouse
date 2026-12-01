@@ -122,7 +122,9 @@ has an entry only after its first per-frame write (`POST /api/art/settings` with
 shared, and the hub publishes no entry for it. The shared keys are always written as before so older
 frames keep working. A new Ente album is appended to shared and to every existing entry once
 (`_reconcile_ente`, guarded by `ente_seen`), rename and folder delete update every entry, and
-`min_aspect` is refused with a `frame`. The art index lists `folders[].frames` (frame id to that
+`min_aspect` is refused with a `frame`. Opening a folder from Gallery home always starts at page one (`galleryRoute`'s
+`fromHome`), and a folder switch 404 whose sentence is "There is no frame with that id." reads "That frame is not set up
+any more. Reload the page." instead of a removed folder (`frameArtError`). The art index lists `folders[].frames` (frame id to that
 frame's switch, only for frames with an entry). Tests: `test_artlib.py`, `test_artadmin.py`.
 
 ## The AirPlay 2 receiver is a pinned container
@@ -428,6 +430,50 @@ steps, wait time with volume steps, Panel lock, Sleep). It fits 800x480 without 
 two-tap like the garage button (the first tap arms for 4 s and reads "Tap to clean" or "Tap to reset", the second
 sends straight away, never a third tap). There is no keyboard, so sign-in is not offered: a signed-out box says
 "Sign in from your phone under Settings". Buttons are at least 52 px, text at least 20 px.
+
+## Boards page (Frame tab) and Calendars (Settings)
+
+The page half of frame boards (hub config in "Boards (hub config)", contract in `docs/cross-repo-features.md`,
+"Frame control file"). No new tab: Boards live on the Frame tab and show only while `frame-control.json` has a
+`boards` key (`parseFrameControl` returns `boards`, `boardsAvailable`, and per frame `schedule`, `gap`, and a pin
+that may be `what: "board"` with `board`). Pure rules: `boards-model.js` (layout and fit tables, limits,
+`slotChoices`, `changeLayout`, `checkBoard`, `checkEntry`/`checkSchedule` with the hub's overlap, midnight spill and
+alternation rules and sentences, `checkGap`, request bodies, `usageOf`, `deleteWarning`), pinned to
+`tests/python/fixtures/boardspec-table.json` by `tests/js/boards-model.test.js` (the schedule cases copy the hub's
+`test_framecontrol.py` overlap table; change both together). `board-layouts.js` holds the slot rectangles on the
+800x480 stage (`board-layouts.test.js` pins their sizes to the same table). `board-preview-model.js` and
+`board-preview.js` draw a close copy of a board from invented sample values, never real data. Flows with injected
+transport: `boards-flows.js` (`saveBoard`, `deleteBoard`, `addEntry`, `removeEntry` with Undo, `pinBoard`,
+`createGapSaver` on `autosave-queue.js`). Drawing: `boards-card.js` (board list, Show now and Pin, schedule, gap) and
+`boards-editor.js`; `rooms.js` only supplies the transport, the chosen frame and `syncFrameView`.
+
+- **Editor hash.** `#frame/<id>/boards/<board|new>` (`frameView`, `boardEditorHash` in `nav-model.js`; ids use the hub
+  pattern, anything else is the Frame tab). `#screen-frame[data-view="editor"]` hides the other Frame sections. A poll of
+  the frame-control document never redraws an open editor. Save is explicit (a new board must not be created per
+  keystroke); a new board has no id and the hub makes one.
+- **Slots.** Each slot offers only blocks that fit its size; a small slot says calendar needs a large or wide slot.
+  Changing layout keeps blocks that still fit. The printer slot offers "Whichever is printing" (the page has no printer
+  list yet); calendar slots list the linked calendars by provider and date, or all of them.
+- **Schedule and gap.** The page checks an entry before sending and shows the hub's own sentence for a refusal. The whole
+  schedule is replaced on every write and the gap is omitted unless the gap changes. Remove acts at once with an Undo toast.
+  The gap steps 5 to 60 and saves through one autosave queue per frame ("Saved", Retry).
+- **Show now and Pin.** `show_board` goes through `sendFrameCommand` like Next and Back (`startChange` takes a `label`
+  for the board's name). A frame without board support never confirms, so the 90 s message reads "The frame did not
+  confirm the board. It may be busy, offline, or not updated for boards yet." Pin holds a board until unpinned
+  (`pinBoardBody`); Unpin uses the existing control. The hold text says 10 minutes.
+- **Delete.** A board that a schedule or a pin uses cannot be deleted (the hub answers 409, nothing cascades), so the page
+  says where it is used and sends nothing. An unused board asks inline first and has no Undo.
+- **Calendars (Settings).** `calendars-model.js` and `calendars-card.js`, shown while the hub knows boards and the
+  calendars route answers. A row shows only the provider and the date added ("Google, added 30 Nov"), with Remove (inline
+  confirm) and a color override. The link field is `type=password`, `autocomplete=off`; the link is read into one
+  variable, sent once through `addBody` (the only builder), and the field is cleared in a `finally` whatever the answer. It
+  is never put in storage, the URL, a log or any text, and an error sentence that contains it is dropped. A 403 (the
+  tunnel) shows the hub's sentence, or "Calendars can only be used from the home Wi-Fi.".
+- **Claude usage line.** `GET /api/boards/feed/status` once a minute while Settings shows (`FEED_POLL_MS`, registered with
+  `page-timers.js`). Under 10 minutes old is green, older or never posted is yellow, and a 404 or a malformed reply (a hub
+  without the route) reads "not set up".
+- The wall panel does not draw any of this (its Boards subset is its own screen); `rooms.js` skips the cards in panel mode.
+  UI copy never says hub, API, seq, ICS or MQTT.
 
 ## The Bluetooth name is published as a static file
 
