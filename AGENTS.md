@@ -1268,7 +1268,7 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
 ## Boards feed
 
 The Mac posts Claude usage to the hub (`POST /api/boards/feed`, `lib/snaphouse/claudefeed.py`, handled by the boards
-service; contract in `docs/cross-repo-features.md`, "Board data file", *Claude*). The Mac job is a separate change.
+service; contract in `docs/cross-repo-features.md`, "Board data file", *Claude*). The Mac job is "Mac feed" below.
 
 - **Secret.** `/var/lib/snaphouse/boards/feed-secret`, 64 hex characters, mode 0600 in the 0700 boards directory, owned
   by the service user. It is sent in `X-Snaphouse-Feed` and compared with `hmac.compare_digest`; a missing and a wrong
@@ -1286,6 +1286,36 @@ service; contract in `docs/cross-repo-features.md`, "Board data file", *Claude*)
   `/api/boards/feed` location.
 - **Stored.** Only the last accepted document, in `claude.json` (0600, atomic), so a restart keeps it. Logs carry counts and
   status codes ("feed post accepted limits=2"), never the secret, a percentage or a reset time. No outbound network change.
+
+## Mac feed
+
+`tools/mac-feed/` is the Mac half of the Claude block. It is not an Ansible role and no machine applies it; the owner
+installs it by hand on the Mac (`tools/mac-feed/README.md`). `macfeed.py` is stdlib only and runs on Python 3.9 (the
+system Python), once every 120 s under a launchd agent (`StartInterval`, `RunAtLoad`, `ProcessType Background`, no
+`KeepAlive`, so no respawn storm; it always exits 0).
+
+- **Reads gantry, read only.** `POST <gantry>/api/actions/usage.limits` with `{}` and an addon token that has only the
+  scope `usage:read` (`gantry token create --kind addon --scopes usage:read`). Only the Claude agent with status `ok` counts;
+  `five_hour` becomes `five_hour` ("5 hours") and `seven_day` becomes `weekly` ("Week"); other buckets are ignored.
+  Percent is rounded to a whole number and the reset time is converted to UTC. The reply is validated strictly (a bool is
+  not a number, NaN and Infinity are refused, a repeated key is refused, 64 KB cap).
+- **Posts to the hub.** `POST <hub>/api/boards/feed` with `X-Snaphouse-Feed`, 10 s timeouts, no redirects, no proxy.
+  No usable gantry data (limits off, scope missing, service down, bad reply) posts nothing for the first two runs in a
+  row and `{"claude": null}` from the third, then every run until gantry recovers (the count is in `state.json`). A hub
+  4xx or 5xx or a network error is logged by status or kind and never changes that count.
+- **Secrets.** Hub address, feed secret and gantry token live only in
+  `~/Library/Application Support/snaphouse-mac-feed/config.json` (0600 in a 0700 directory), written by
+  `install.sh` from hidden prompts inside `macfeed.py install-config`, so they never pass through the shell, argv, the
+  environment, the plist or the repo. The job opens the file with `O_NOFOLLOW`, checks the mode, type and owner by `fstat`
+  and refuses to run on a loose file or directory (logging only the problem code). The log,
+  `~/Library/Logs/snaphouse-mac-feed.log` (0600, at most 200 KB, trimmed in place), holds timestamps, status codes, kinds
+  and counts only: never a percentage, a name, an address, the token or the secret. Tests use a canary for each.
+- **Install and remove.** `tools/mac-feed/install.sh` (prompts, writes the config, renders the plist with the absolute
+  paths, `launchctl bootstrap`) and `uninstall.sh` (asks first). Both are safe to run again. Never run them from an agent
+  session; the secret is typed by the owner. Create the feed secret on the hub with `snaphouse feed setup`, and rotate it
+  with `snaphouse feed rotate`, then run `install.sh` again to replace the saved one.
+- **Tests.** `tests/python/test_macfeed.py` (injected clock and HTTP, invented values, no network); `shellcheck` covers
+  `tools/mac-feed/*.sh` in CI. No change to the hub's outbound list: the Mac posts to the hub, and gantry is on the Mac.
 
 ## Printer reader
 
