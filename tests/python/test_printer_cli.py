@@ -12,6 +12,7 @@ import logging
 import os
 import stat
 import time
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -41,7 +42,12 @@ class Typed:
 def run(args, tmp_path, typed=None, **kw):
     out = io.StringIO()
     kw.setdefault("state_dir", tmp_path / "boards")
-    code = printer.main(args, getpass_fn=typed or Typed(), out=out, chown=lambda p: None, **kw)
+    kw.setdefault("owner", lambda: None)
+    kw.setdefault("is_tty", lambda: True)
+    # Documentation addresses stand in for LAN ones in the fixtures; the global-address
+    # refusal has its own test with the real filter.
+    kw.setdefault("allow_address", lambda ip: bambu.lan_address_ok(ip) or ip.startswith("192.0.2."))
+    code = printer.main(args, getpass_fn=typed or Typed(), out=out, **kw)
     return code, out.getvalue()
 
 
@@ -73,6 +79,32 @@ def test_setup_writes_a_private_file_and_echoes_nothing(tmp_path, caplog):
             assert value not in prompt
     secrets_absent(out + "\n".join(r.getMessage() for r in caplog.records))
     assert HOST not in out
+
+
+def test_setup_refuses_to_prompt_without_a_terminal(tmp_path):
+    typed = Typed(HOST, SERIAL, CODE)
+    code, out = run(["setup"], tmp_path, typed, is_tty=lambda: False)
+    assert code == 2 and "terminal" in out
+    assert typed.prompts == []  # no prompt, so nothing could be echoed
+    assert not (tmp_path / "boards" / "printer.json").exists()
+
+
+def test_setup_refuses_a_global_address_with_the_real_filter(tmp_path):
+    code, out = run(["setup"], tmp_path, Typed("8.8.8.8", SERIAL, CODE), allow_address=bambu.lan_address_ok)
+    assert code == 2 and "home network" in out
+
+
+def test_setup_changes_owner_through_descriptors_not_paths(tmp_path, monkeypatch):
+    calls = []
+    real = os.fchown
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)) or real(fd, os.getuid(), os.getgid()))
+    paths = []
+    real_chown = os.chown
+    monkeypatch.setattr(os, "chown", lambda path, uid, gid, **kw: paths.append(Path(path)) or real_chown(path, os.getuid(), os.getgid(), **kw))
+    ids = (os.getuid(), os.getgid())
+    assert run(["setup"], tmp_path, Typed(HOST, SERIAL, CODE), owner=lambda: ids)[0] == 0
+    assert calls == [ids]
+    assert paths == [tmp_path / "boards"]  # only the directory itself, never a file in it
 
 
 def test_setup_tightens_a_loose_directory(tmp_path):
@@ -133,6 +165,20 @@ def test_setup_reports_a_write_failure_without_values(tmp_path):
 # --------------------------------------------------------------------------- #
 # forget-cert and status
 # --------------------------------------------------------------------------- #
+
+
+@needs_openssl
+def test_probe_as_root_writes_the_pin_through_the_descriptor(tmp_path, certs, monkeypatch):
+    setup_for(tmp_path)
+    calls = []
+    real = os.fchown
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)) or real(fd, os.getuid(), os.getgid()))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(AssertionError("by path")))
+    msgs = [publish_packet(TOPIC, json.dumps({"print": {"gcode_state": "IDLE"}}).encode())]
+    ids = (os.getuid(), os.getgid())
+    with FakeBroker(*certs["a"], messages=msgs, hold_s=2) as broker:
+        code, _ = probe(tmp_path, broker, owner=lambda: ids)
+    assert code == 0 and calls == [ids]
 
 
 def test_forget_cert(tmp_path):
@@ -213,7 +259,7 @@ def test_probe_data_flowing(tmp_path, certs, caplog):
         code, out = probe(tmp_path, broker)
         types = [t for t, _, _ in broker.packets()]
     assert code == 0
-    assert out.strip().splitlines()[-1] == "data flowing in cloud mode"
+    assert out.strip().splitlines()[-1] == "data flowing (the printer's mode was not changed)"
     assert "state: printing" in out and "percent: 42" in out and "minutes left: 75" in out
     assert "gcode_state" in out and "mc_percent" in out and "wifi_signal" in out
     assert "certificate: pinned now" in out

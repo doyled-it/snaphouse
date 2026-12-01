@@ -54,6 +54,7 @@ ALLOWED_IN = frozenset({CONNACK, PUBLISH, SUBACK, PINGRESP})
 KEEPALIVE_S = 60
 PING_EVERY_S = 30.0
 SILENCE_LIMIT_S = 90.0
+MAX_PENDING = 64
 BACKOFF_MIN = 5.0
 BACKOFF_MAX = 300.0
 
@@ -376,8 +377,10 @@ class Session:
         ping_every: float = PING_EVERY_S,
         silence_limit: float = SILENCE_LIMIT_S,
         clock: Callable[[], float] = time.monotonic,
+        on_alive: Optional[Callable[[], None]] = None,
     ) -> None:
         self._sock = sock
+        self._on_alive = on_alive
         self._parser = Parser()
         self._ping_every = ping_every
         self._silence_limit = silence_limit
@@ -410,12 +413,23 @@ class Session:
         if not data:
             self.close(quiet=True)
             raise MqttError("connection closed by the printer")
-        self._last_rx = self._clock()
         try:
-            return self._parser.feed(data)
+            packets = self._parser.feed(data)
         except MqttError:
             self.close(quiet=True)
             raise
+        if packets:
+            # Only a completed packet proves the printer is there: a peer that trickles
+            # the bytes of a packet that never finishes must not keep the link "alive".
+            self._last_rx = self._clock()
+            if self._on_alive is not None:
+                self._on_alive()
+        return packets
+
+    def _hold(self, message: "Publish") -> None:
+        self._pending.append(message)
+        if len(self._pending) > MAX_PENDING:
+            del self._pending[0]
 
     def _expect(self, kind: type, deadline: float):
         while True:
@@ -427,7 +441,7 @@ class Session:
                 if isinstance(packet, kind):
                     return packet
                 if isinstance(packet, Publish):
-                    self._pending.append(packet)
+                    self._hold(packet)
 
     # -- public ---------------------------------------------------------- #
 
@@ -464,7 +478,7 @@ class Session:
                 return None
             for packet in self._recv(min(remaining, 1.0)):
                 if isinstance(packet, Publish):
-                    self._pending.append(packet)
+                    self._hold(packet)
                 elif isinstance(packet, (Pingresp, Suback)):
                     continue
                 else:

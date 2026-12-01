@@ -137,8 +137,11 @@ def test_serial_and_code_shapes():
 
 @pytest.mark.parametrize("ip,ok", [
     ("192.168.1.20", True), ("10.0.0.5", True), ("172.16.4.4", True), ("169.254.1.1", True),
-    ("192.0.2.9", True), ("fd00::5", True), ("8.8.8.8", False), ("127.0.0.1", False),
+    ("fd00::5", True), ("fe80::1", True), ("8.8.8.8", False), ("127.0.0.1", False),
     ("0.0.0.0", False), ("224.0.0.1", False), ("2606:4700::1", False), ("junk", False),
+    # is_private is broader than "LAN": these must not pass.
+    ("192.0.2.9", False), ("2002:808:808::1", False), ("::ffff:8.8.8.8", False),
+    ("240.0.0.1", False), ("172.32.0.1", False), ("100.64.0.1", False), ("::1", False),
 ])
 def test_only_lan_addresses_are_allowed(ip, ok):
     assert bambu.lan_address_ok(ip) is ok
@@ -185,6 +188,50 @@ def test_pin_file_that_is_not_a_fingerprint_is_not_trusted(tmp_path):
     (tmp_path / "p").write_text("garbage")
     with pytest.raises(bambu.PinMismatch):
         bambu.CertPin(tmp_path / "p").check(FP_A)
+
+
+def test_pin_peek_does_not_store_and_store_does(tmp_path):
+    pin = bambu.CertPin(tmp_path / "p")
+    assert pin.peek(FP_A) == "new"
+    assert not (tmp_path / "p").exists()
+    pin.store(FP_A)
+    assert pin.peek(FP_A) == "matched"
+    with pytest.raises(bambu.PinMismatch):
+        pin.peek(FP_B)
+
+
+def test_a_symlinked_pin_is_not_followed(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.write_text(FP_B + "\n")
+    link = tmp_path / "p"
+    link.symlink_to(target)
+    with pytest.raises(bambu.PinMismatch) as err:
+        bambu.CertPin(link).peek(FP_A)
+    assert "pinned unreadable" in str(err.value) and FP_B[:8] not in str(err.value)
+
+
+def test_write_private_changes_owner_on_the_open_descriptor(tmp_path, monkeypatch):
+    calls = []
+    real = os.fchown
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)) or real(fd, os.getuid(), os.getgid()))
+
+    def no_path_chown(*a, **k):
+        raise AssertionError("os.chown by path must not be used on a file in a service-owned directory")
+
+    monkeypatch.setattr(os, "chown", no_path_chown)
+    bambu.write_private(tmp_path / "f", b"x", owner=(os.getuid(), os.getgid()))
+    assert calls == [(os.getuid(), os.getgid())]
+    assert stat.S_IMODE((tmp_path / "f").stat().st_mode) == 0o600
+    bambu.write_private(tmp_path / "g", b"y")  # no owner: nothing changed
+    assert len(calls) == 1
+
+
+def test_cert_pin_with_an_owner_writes_through_the_descriptor(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(AssertionError("by path")))
+    bambu.CertPin(tmp_path / "p", owner=lambda: (123, 456)).check(FP_A)
+    assert calls == [(123, 456)]
 
 
 def test_pin_rejects_a_malformed_fingerprint(tmp_path):
@@ -349,7 +396,7 @@ def test_urgent_for_ten_minutes_after_failed_only():
 def test_urgent_on_a_nonzero_print_error_while_running_then_clears():
     st = bambu.PrinterState()
     st.merge(rep(gcode_state="RUNNING", print_error=0), T0)
-    st.merge(rep(print_error=50348044), T0 + mins(1))
+    st.merge(rep(print_error=50348045), T0 + mins(1))
     assert st.view(T0 + mins(2))["urgent"] == "print_failed"
     assert st.view(T0 + mins(12))["urgent"] is None
     st.merge(rep(print_error=0), T0 + mins(13))
@@ -363,12 +410,80 @@ def test_a_print_error_while_idle_is_not_urgent():
     assert st.view(T0)["urgent"] is None
 
 
-def test_silence_for_five_minutes_means_offline_but_keeps_the_last_value():
+def test_an_idle_printer_with_a_live_link_stays_online_and_current():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="IDLE"), T0)
+    for i in range(1, 60):  # an hour of heartbeats and no reports at all
+        st.heartbeat(T0 + mins(i))
+    v = st.view(T0 + mins(60))
+    assert v["state"] == "idle" and v["online"] is True
+    assert st.alive_at == T0 + mins(59)
+
+
+def test_no_heartbeat_for_two_minutes_means_offline_but_keeps_the_last_value():
     st = bambu.PrinterState()
     st.merge(rep(gcode_state="RUNNING", mc_percent=20), T0)
-    assert st.view(T0 + mins(4.9))["online"] is True
-    v = st.view(T0 + mins(5.1))
+    assert st.view(T0 + mins(1.9))["online"] is True
+    v = st.view(T0 + mins(2.1))
     assert v["online"] is False and v["state"] == "printing" and v["percent"] == 20
+
+
+def test_a_dropped_link_reads_offline_after_a_short_grace():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="IDLE"), T0)
+    st.set_connected(False)
+    assert st.view(T0 + timedelta(seconds=20))["online"] is True  # a quick reconnect does not flap
+    assert st.view(T0 + timedelta(seconds=40))["online"] is False
+    st.set_connected(True)
+    st.heartbeat(T0 + timedelta(seconds=45))
+    assert st.view(T0 + timedelta(seconds=46))["online"] is True
+
+
+def test_a_message_counts_as_a_heartbeat():
+    st = bambu.PrinterState()
+    st.merge(b'{"system": {"x": 1}}', T0)
+    assert st.alive_at == T0
+
+
+def test_fields_seen_is_capped():
+    st = bambu.PrinterState()
+    for i in range(10):
+        st.merge(rep(**{f"f{i}_{j}": 1 for j in range(100)}), T0)
+    assert len(st.fields_seen) <= bambu.FIELDS_SEEN_MAX
+
+
+def test_cancel_code_is_named():
+    assert bambu.PRINT_ERROR_CANCELLED == 50348044
+
+
+def test_a_cancelled_print_is_failed_but_not_urgent():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="RUNNING", mc_percent=30), T0)
+    st.merge(rep(gcode_state="FAILED", print_error=bambu.PRINT_ERROR_CANCELLED), T0 + mins(1))
+    v = st.view(T0 + mins(2))
+    assert v["state"] == "failed" and v["urgent"] is None
+
+
+def test_a_cancel_code_that_arrives_after_failed_clears_the_urgent_window():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="RUNNING"), T0)
+    st.merge(rep(gcode_state="FAILED"), T0 + mins(1))
+    assert st.view(T0 + mins(1))["urgent"] == "print_failed"
+    st.merge(rep(print_error=bambu.PRINT_ERROR_CANCELLED), T0 + mins(2))
+    assert st.view(T0 + mins(2))["urgent"] is None
+
+
+def test_the_cancel_code_while_printing_is_not_urgent():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="RUNNING", print_error=bambu.PRINT_ERROR_CANCELLED), T0)
+    assert st.view(T0)["urgent"] is None
+
+
+def test_another_error_code_with_failed_is_urgent():
+    st = bambu.PrinterState()
+    st.merge(rep(gcode_state="RUNNING"), T0)
+    st.merge(rep(gcode_state="FAILED", print_error=83886094), T0 + mins(1))
+    assert st.view(T0 + mins(1))["urgent"] == "print_failed"
 
 
 # --------------------------------------------------------------------------- #
@@ -405,6 +520,56 @@ def test_failed_and_its_urgent_window_survive_a_restart(tmp_path):
     b = bambu.PrinterState(bambu.StateStore(path))
     v = b.view(T0 + mins(3))
     assert v["state"] == "failed" and v["failed_at"] == "2026-03-08T14:00:00Z" and v["urgent"] == "print_failed"
+
+
+def test_restart_when_idle_shows_idle_at_once(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="IDLE"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    v = b.view(T0 + mins(5))
+    assert v["state"] == "idle" and v["online"] is False
+
+
+def test_restart_mid_print_shows_printing_once_progress_arrives(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="RUNNING", mc_percent=40), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    assert b.view(T0 + mins(5)) is None  # not proven yet: the print may have ended while the hub was down
+    b.merge(rep(wifi_signal="x"), T0 + mins(5))
+    assert b.view(T0 + mins(5)) is None
+    b.merge(rep(mc_percent=41, mc_remaining_time=90), T0 + mins(6))
+    v = b.view(T0 + mins(6))
+    assert v["state"] == "printing" and v["percent"] == 41 and v["minutes_left"] == 90
+
+
+def test_restart_mid_pause_shows_paused_once_progress_arrives(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="PAUSE", mc_percent=40), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    b.merge(rep(mc_remaining_time=30), T0 + mins(6))
+    assert b.view(T0 + mins(6))["state"] == "paused"
+
+
+def test_a_restarted_state_follows_a_new_gcode_state(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="RUNNING"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    b.merge(rep(gcode_state="FINISH"), T0 + mins(9))
+    v = b.view(T0 + mins(9))
+    assert v["state"] == "finished" and v["finished_at"] == "2026-03-08T14:09:00Z"
+
+
+def test_restart_when_idle_but_a_print_is_under_way_is_not_shown_as_idle(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="IDLE"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    b.merge(rep(mc_percent=37, mc_remaining_time=50), T0 + mins(1))
+    assert b.view(T0 + mins(1)) is None  # a print began while down: unknown until gcode_state
 
 
 @pytest.mark.parametrize("body", ["junk", "[]", json.dumps({"version": 9}),
@@ -479,6 +644,47 @@ def test_reader_builds_state_from_broker_messages_and_sends_only_allowed_packets
     logs = "\n".join(r.getMessage() for r in caplog.records)
     for secret in (CANARY_CODE, CANARY_SERIAL, CANARY_JOB, "127.0.0.1"):
         assert secret not in logs
+
+
+@needs_openssl
+def test_reader_keeps_an_idle_printer_online_and_current_through_heartbeats(tmp_path, certs):
+    msgs = [publish_packet(TOPIC, rep(gcode_state="IDLE"))]
+    with FakeBroker(*certs["a"], messages=msgs, hold_s=3.0) as broker:
+        reader = make_reader(tmp_path, broker.port, ping_every=0.2)
+        reader.start()
+        try:
+            first = wait_for(lambda: (s := reader.snapshot()) and s[1] and s)
+            assert first and first[1]["state"] == "idle"
+            time.sleep(1.0)  # nothing but pings from here on
+            as_of, data = reader.snapshot()
+            assert data["online"] is True and data["state"] == "idle"
+            assert as_of > first[0]  # moved on by the heartbeats
+        finally:
+            reader.stop()
+
+
+@needs_openssl
+def test_a_first_connect_to_a_device_that_refuses_the_login_pins_nothing(tmp_path, certs):
+    state = tmp_path / "boards"
+    write_config(state, host="127.0.0.1")
+    with FakeBroker(*certs["a"], connack_code=5, hold_s=0.5) as broker:
+        pin = bambu.CertPin(state / "printer-cert.sha256")
+        cfg = bambu.load_config(state)
+        with pytest.raises(mqttmini.MqttError):
+            bambu.open_session(cfg, pin, port=broker.port, allow_address=lambda ip: True)
+    assert not (state / "printer-cert.sha256").exists()
+
+
+@needs_openssl
+def test_a_successful_first_connect_pins_after_the_subscription(tmp_path, certs):
+    state = tmp_path / "boards"
+    write_config(state, host="127.0.0.1")
+    with FakeBroker(*certs["a"], hold_s=0.5) as broker:
+        pin = bambu.CertPin(state / "printer-cert.sha256")
+        session, result = bambu.open_session(bambu.load_config(state), pin, port=broker.port,
+                                             allow_address=lambda ip: True)
+        session.close()
+    assert result == "pinned" and (state / "printer-cert.sha256").exists()
 
 
 @needs_openssl

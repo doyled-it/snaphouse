@@ -374,3 +374,62 @@ def test_idle_broker_is_noticed_after_the_silence_limit(certs):
         t[0] = 5.0
         with pytest.raises(m.MqttError):
             session.next_message(0.1)
+
+
+# --------------------------------------------------------------------------- #
+# liveness counts completed packets; the pending queue is capped
+# --------------------------------------------------------------------------- #
+
+
+class FakeSock:
+    def __init__(self, chunks, on_timeout=None):
+        self.chunks = list(chunks)
+        self.sent = []
+        self.on_timeout = on_timeout
+
+    def settimeout(self, t):
+        pass
+
+    def recv(self, n):
+        if not self.chunks:
+            if self.on_timeout:
+                self.on_timeout()  # lets a fake clock move on, as real time would
+            raise __import__("socket").timeout()
+        return self.chunks.pop(0)
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def close(self):
+        pass
+
+
+def test_trickled_bytes_of_an_unfinished_packet_do_not_count_as_alive():
+    t = [0.0]
+    sock = FakeSock([b"\x30\xff\xff\x0f", b"x"])  # a header promising a large packet, then a trickle
+    session = m.Session(sock, ping_every=1000, silence_limit=50, clock=lambda: t[0])
+    t[0] = 10.0
+    session.next_message(0.0)
+    session.next_message(0.0)
+    assert session._last_rx == 0.0
+    t[0] = 60.0
+    with pytest.raises(m.MqttError):
+        session.next_message(0.0)
+
+
+def test_a_completed_packet_calls_on_alive_and_refreshes_liveness():
+    t = [0.0]
+    beats = []
+    sock = FakeSock([b"\xd0\x00"], on_timeout=lambda: t.__setitem__(0, t[0] + 1.0))
+    session = m.Session(sock, ping_every=1000, silence_limit=50, clock=lambda: t[0], on_alive=lambda: beats.append(1))
+    t[0] = 40.0
+    assert session.next_message(0.5) is None
+    assert beats == [1] and session._last_rx == 40.0
+
+
+def test_pending_messages_are_capped_dropping_the_oldest():
+    sock = FakeSock([b"".join(publish_packet(TOPIC, str(i).encode()) for i in range(200))])
+    session = m.Session(sock)
+    first = session.next_message(0.5)
+    assert len(session._pending) <= m.MAX_PENDING
+    assert int(first.payload) >= 200 - m.MAX_PENDING - 1  # the oldest were dropped

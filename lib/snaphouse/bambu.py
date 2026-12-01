@@ -51,7 +51,12 @@ CONFIG_NAME = "printer.json"
 PIN_NAME = "printer-cert.sha256"
 STATE_NAME = "printer-state.json"
 
-OFFLINE_AFTER_S = 300
+ALIVE_WINDOW_S = 120      # online while a packet (a report or a PINGRESP) arrived this recently
+DROPPED_GRACE_S = 30      # a dropped link reads online this long, so a quick reconnect does not flap
+FIELDS_SEEN_MAX = 256
+#: ``print_error`` a Bambu sets when the owner cancels a print (0x0300400C, "task cancelled").
+#: A cancel ends in FAILED, but it is not a failure to alert on.
+PRINT_ERROR_CANCELLED = 50348044
 URGENT_WINDOW_S = 600
 STALE_AFTER_S = 300
 NAME_MAX = 60
@@ -90,15 +95,21 @@ def valid_code(code) -> bool:
     return isinstance(code, str) and bool(_CODE.match(code))
 
 
+_LAN_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"))
+
+
 def lan_address_ok(ip: str) -> bool:
-    """True for a private, unique-local or link-local address; never global or loopback."""
+    """True for an RFC 1918, link-local or unique-local address and nothing else.
+
+    An explicit list, not ``is_private``: that also admits 6to4 (``2002::/16``, which wraps
+    a public IPv4), ``240.0.0.0/4``, mapped addresses and the documentation ranges.
+    """
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    if addr.is_loopback or addr.is_multicast or addr.is_unspecified:
-        return False
-    return bool(addr.is_private or addr.is_link_local)
+    return any(addr.version == net.version and addr in net for net in _LAN_NETWORKS)
 
 
 # --------------------------------------------------------------------------- #
@@ -165,18 +176,23 @@ def load_config(state_dir: Path) -> Optional[PrinterConfig]:
     return PrinterConfig(host, serial, code)
 
 
-def write_private(path: Path, data: bytes, chown: Optional[Callable[[Path], None]] = None) -> None:
-    """Atomic write, mode 0600 from the first byte."""
+def write_private(path: Path, data: bytes, owner: Optional[Tuple[int, int]] = None) -> None:
+    """Atomic write, mode 0600 from the first byte.
+
+    ``owner`` (uid, gid) is applied with ``fchown`` on the open descriptor. Never by path:
+    when root writes into a directory the service user owns, a path chown would follow a
+    symlink the service user swapped in for the temp file.
+    """
     path = Path(path)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as handle:
             os.fchmod(handle.fileno(), 0o600)
+            if owner is not None:
+                os.fchown(handle.fileno(), owner[0], owner[1])
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if chown is not None:
-            chown(Path(tmp))
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -195,29 +211,52 @@ class PinMismatch(Exception):
     """The printer showed a certificate other than the pinned one."""
 
 
+def _read_nofollow(path: Path, limit: int = 256) -> Optional[str]:
+    """The text of a regular file, never following a symlink; None when it is not readable."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        return os.read(fd, limit).decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
 class CertPin:
-    def __init__(self, path: Path, chown: Optional[Callable[[Path], None]] = None) -> None:
+    """The pinned leaf fingerprint. ``peek`` only reads; ``store`` writes (first use)."""
+
+    def __init__(self, path: Path, owner: Optional[Callable[[], Optional[Tuple[int, int]]]] = None) -> None:
         self._path = Path(path)
-        self._chown = chown
+        self._owner = owner
 
     def is_pinned(self) -> bool:
-        return self._path.exists()
+        return os.path.lexists(self._path)
 
-    def check(self, fingerprint: str) -> str:
-        """``"pinned"`` on first use, ``"matched"`` for the pinned one; else :class:`PinMismatch`."""
+    def peek(self, fingerprint: str) -> str:
+        """``"new"`` when nothing is pinned, ``"matched"`` for the pinned one; else :class:`PinMismatch`."""
         if not _FINGERPRINT.match(fingerprint or ""):
             raise mqttmini.MqttError("no certificate")
-        try:
-            stored = self._path.read_text(encoding="ascii").strip()
-        except FileNotFoundError:
-            write_private(self._path, (fingerprint + "\n").encode("ascii"), self._chown)
-            return "pinned"
-        except (OSError, UnicodeDecodeError):
-            stored = ""
+        if not os.path.lexists(self._path):
+            return "new"
+        stored = (_read_nofollow(self._path) or "").strip()
         if _FINGERPRINT.match(stored) and secrets.compare_digest(stored, fingerprint):
             return "matched"
         pinned = stored[:8] if _FINGERPRINT.match(stored) else "unreadable"
         raise PinMismatch(f"printer certificate changed, not connecting (pinned {pinned}, saw {fingerprint[:8]})")
+
+    def store(self, fingerprint: str) -> None:
+        write_private(self._path, (fingerprint + "\n").encode("ascii"),
+                      self._owner() if self._owner else None)
+
+    def check(self, fingerprint: str) -> str:
+        """Peek, and pin on first use. ``"pinned"`` or ``"matched"``."""
+        if self.peek(fingerprint) == "matched":
+            return "matched"
+        self.store(fingerprint)
+        return "pinned"
 
     def forget(self) -> bool:
         try:
@@ -235,25 +274,36 @@ def open_session(
     allow_address: Callable[[str], bool] = lan_address_ok,
     timeout_s: float = CONNECT_TIMEOUT_S,
     clock: Callable[[], float] = time.monotonic,
+    ping_every: float = mqttmini.PING_EVERY_S,
+    on_alive: Optional[Callable[[], None]] = None,
 ) -> Tuple[mqttmini.Session, str]:
     """Connect, check the pin, then CONNECT and SUBSCRIBE. Returns (session, pin result).
 
     The pin is checked right after the TLS handshake and before anything is sent, so a
-    different certificate never sees the access code.
+    different certificate never sees the access code. A first-use pin is written only after
+    the printer has accepted the login and the subscription, so a wrong device (a mistyped
+    address, another broker on the LAN) is never pinned.
     """
     deadline = clock() + timeout_s
     sock = mqttmini.open_tls(cfg.host, port, deadline=deadline, allow_address=allow_address, clock=clock)
     try:
-        result = pin.check(mqttmini.peer_fingerprint(sock))
+        fingerprint = mqttmini.peer_fingerprint(sock)
+        result = pin.peek(fingerprint)
     except BaseException:
         try:
             sock.close()
         except OSError:
             pass
         raise
-    session = mqttmini.Session(sock, clock=clock)
+    session = mqttmini.Session(sock, clock=clock, ping_every=ping_every, on_alive=on_alive)
     session.start(client_id="snaphouse-" + secrets.token_hex(4), username=USERNAME,
                   password=cfg.access_code, topic=cfg.topic, deadline=deadline)
+    if result == "new":
+        try:
+            pin.store(fingerprint)
+        except OSError:
+            _log.warning("printer certificate pin could not be saved")
+        result = "pinned"
     return session, result
 
 
@@ -339,6 +389,10 @@ class PrinterState:
     def __init__(self, store: Optional[StateStore] = None) -> None:
         self._store = store
         self.last_message: Optional[datetime] = None
+        #: When a packet last arrived from the printer (a report or a keepalive reply).
+        self.alive_at: Optional[datetime] = None
+        self._connected = True
+        self._progress_seen = False
         self.fields_seen: Set[str] = set()
         self._raw: Optional[str] = None
         self._percent: Optional[int] = None
@@ -361,6 +415,13 @@ class PrinterState:
 
     # -- merging ---------------------------------------------------------- #
 
+    def heartbeat(self, now: datetime) -> None:
+        """A packet arrived (a report or a PINGRESP): the printer is there."""
+        self.alive_at = now
+
+    def set_connected(self, connected: bool) -> None:
+        self._connected = bool(connected)
+
     def merge(self, payload: bytes, now: datetime) -> bool:
         """Merge one report. True when it was a JSON object (so the printer is alive)."""
         try:
@@ -370,10 +431,15 @@ class PrinterState:
         if not isinstance(doc, dict):
             return False
         self.last_message = now
+        self.alive_at = now
         report = doc.get("print")
         if not isinstance(report, dict):
             return True
-        self.fields_seen.update(k for k in report if isinstance(k, str) and len(k) <= 64)
+        for key in report:
+            if len(self.fields_seen) >= FIELDS_SEEN_MAX:
+                break
+            if isinstance(key, str) and len(key) <= 64:
+                self.fields_seen.add(key)
         before = self._persisted()
         raw = report.get("gcode_state")
         if isinstance(raw, str) and raw in KNOWN_STATES:
@@ -382,10 +448,12 @@ class PrinterState:
             value = _int(report["mc_percent"], 0, 100)
             if value is not None:
                 self._percent = value
+                self._progress_seen = True
         if "mc_remaining_time" in report:
             value = _int(report["mc_remaining_time"], 0, 60 * 24 * 60)
             if value is not None:
                 self._minutes = value
+                self._progress_seen = True
         if "subtask_name" in report and isinstance(report["subtask_name"], str):
             self._subtask = clean_name(report["subtask_name"])
         if "gcode_file" in report and isinstance(report["gcode_file"], str):
@@ -427,6 +495,11 @@ class PrinterState:
         printing = self._raw in PRINTING
         if not self._print_error:
             self._err_active = False
+        elif self._print_error == PRINT_ERROR_CANCELLED:
+            # The owner cancelled: the print ends in FAILED, but that is not a failure to alert on.
+            self._err_active = True
+            if self._sticky == "failed":
+                self._urgent_until = None
         elif printing and not self._err_active:
             self._err_active = True
             self._urgent_until = now + timedelta(seconds=URGENT_WINDOW_S)
@@ -440,6 +513,14 @@ class PrinterState:
             return self._sticky
         if self._raw == "IDLE":
             return "idle"
+        if self._raw is None:
+            # Just restarted: show what was last known, but only as far as it can be trusted.
+            if self._last_state == "IDLE":
+                started = self._progress_seen and (
+                    (self._percent is not None and 0 < self._percent < 100) or bool(self._minutes))
+                return None if started else "idle"  # a print began while the hub was down
+            if self._last_state in PRINTING and self._progress_seen:
+                return PRINTING[self._last_state]
         return None
 
     def view(self, now: datetime) -> Optional[dict]:
@@ -448,7 +529,8 @@ class PrinterState:
         if state is None:
             return None
         live = state in ("printing", "paused")
-        online = self.last_message is not None and (now - self.last_message).total_seconds() <= OFFLINE_AFTER_S
+        window = ALIVE_WINDOW_S if self._connected else DROPPED_GRACE_S
+        online = self.alive_at is not None and (now - self.alive_at).total_seconds() <= window
         shows_name = state != "idle"
         urgent = self._urgent_until is not None and now < self._urgent_until
         return {
@@ -484,7 +566,9 @@ class PrinterReader:
         now: Callable[[], datetime] = _utcnow,
         backoff: Optional[mqttmini.Backoff] = None,
         sleep_scale: float = 1.0,
+        ping_every: float = mqttmini.PING_EVERY_S,
     ) -> None:
+        self._ping_every = ping_every
         self._dir = Path(state_dir)
         self._port = port
         self._allow = allow_address
@@ -511,9 +595,17 @@ class PrinterReader:
             self._thread.join(timeout=5)
 
     def snapshot(self) -> Tuple[Optional[datetime], Optional[dict]]:
-        """(time of the last message, the block data or None)."""
+        """(time the printer was last heard from, the block data or None).
+
+        "Heard from" counts keepalive replies as well as reports, so a printer that is on
+        and idle (and sends no report for hours) stays current and online.
+        """
         with self._lock:
-            return self._state.last_message, self._state.view(self._now())
+            return self._state.alive_at, self._state.view(self._now())
+
+    def _beat(self) -> None:
+        with self._lock:
+            self._state.heartbeat(self._now())
 
     # -- internals ---------------------------------------------------------- #
 
@@ -538,7 +630,8 @@ class PrinterReader:
             self.status = "unconfigured"
             return False
         try:
-            session, _ = open_session(cfg, self._pin, port=self._port, allow_address=self._allow)
+            session, _ = open_session(cfg, self._pin, port=self._port, allow_address=self._allow,
+                                      ping_every=self._ping_every, on_alive=self._beat)
         except PinMismatch as exc:
             self.status = "pin"
             self._once("pin", logging.ERROR, str(exc))
@@ -553,6 +646,9 @@ class PrinterReader:
             return False
         self.status = "connected"
         self._once("connected", logging.INFO, "printer connected")
+        with self._lock:
+            self._state.set_connected(True)
+            self._state.heartbeat(self._now())
         topic = cfg.topic
         try:
             while not self._stop.is_set():
@@ -570,6 +666,8 @@ class PrinterReader:
             self._once(f"err-{type(exc).__name__}", logging.ERROR, f"printer reader error={type(exc).__name__}")
         finally:
             session.close()
+            with self._lock:
+                self._state.set_connected(False)
         return True
 
     def _run(self) -> None:
@@ -589,4 +687,13 @@ class PrinterReader:
 
 def printer_configured(state_dir: Path) -> bool:
     return (Path(state_dir) / CONFIG_NAME).exists()
+
+
+def printer_stamp(state_dir: Path) -> Optional[Tuple[int, int]]:
+    """(mtime, inode) of printer.json, or None: changes when `setup` replaces the file."""
+    try:
+        st = os.stat(Path(state_dir) / CONFIG_NAME)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_ino)
 

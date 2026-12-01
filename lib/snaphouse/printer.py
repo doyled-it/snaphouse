@@ -28,7 +28,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, TextIO
+from typing import Callable, Iterable, List, Optional, TextIO, Tuple
 
 from snaphouse import bambu, mqttmini
 
@@ -43,15 +43,19 @@ _FIELD = re.compile(r"^[A-Za-z0-9_]{1,40}$")
 USAGE = "usage: snaphouse printer setup | probe | forget-cert | status"
 
 
-def chown_to_service(path: Path) -> None:
-    """Hand a file to the service user when running as root; a no-op otherwise."""
+def service_owner() -> Optional[Tuple[int, int]]:
+    """(uid, gid) of the service user when running as root; None otherwise.
+
+    Ownership is applied to open file descriptors (``fchown``), never by path: the service
+    user owns the directory, so a path could be swapped for a symlink under root's feet.
+    """
     if os.geteuid() != 0:
-        return
+        return None
     try:
         entry = pwd.getpwnam(SERVICE_USER)
     except KeyError:
-        return
-    os.chown(path, entry.pw_uid, entry.pw_gid)
+        return None
+    return entry.pw_uid, entry.pw_gid
 
 
 def safe_field_names(names: Iterable[str]) -> List[str]:
@@ -64,24 +68,28 @@ def safe_field_names(names: Iterable[str]) -> List[str]:
 # --------------------------------------------------------------------------- #
 
 
-def _check_host(host: str) -> Optional[str]:
+def _check_host(host: str, allow: Callable[[str], bool]) -> Optional[str]:
     if not bambu.valid_host(host):
         return "The printer address must be an IP address or a name, with no http:// and no slash."
     try:
         ipaddress.ip_address(host)
     except ValueError:
         return None
-    if not bambu.lan_address_ok(host):
+    if not allow(host):
         return "The printer address must be on the home network."
     return None
 
 
 def cmd_setup(args, out: TextIO) -> int:
+    if not args["is_tty"]():
+        # Without a terminal getpass would echo what is typed, and the access code with it.
+        print("Run this in a terminal so what you type stays hidden.", file=out)
+        return 2
     ask = args["getpass"]
     host = ask("Printer address (typing is hidden): ").strip()
     serial = ask("Printer serial (typing is hidden): ").strip()
     code = ask("LAN access code (typing is hidden): ").strip()
-    problem = _check_host(host)
+    problem = _check_host(host, args["allow_address"])
     if problem is None and not bambu.valid_serial(serial):
         problem = "The serial must be 10 to 20 letters and digits."
     if problem is None and not bambu.valid_code(code):
@@ -90,17 +98,18 @@ def cmd_setup(args, out: TextIO) -> int:
         print(problem, file=out)
         return 2
     state: Path = args["state_dir"]
-    chown = args["chown"]
+    owner = args["owner"]()
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(state, 0o700)
-        chown(state)
+        if owner is not None:
+            os.chown(state, owner[0], owner[1], follow_symlinks=False)
         try:
             old = bambu.load_config(state)
         except bambu.ConfigError:
             old = None
         doc = {"host": host, "serial": serial, "access_code": code}
-        bambu.write_private(state / bambu.CONFIG_NAME, json.dumps(doc).encode("utf-8"), chown)
+        bambu.write_private(state / bambu.CONFIG_NAME, json.dumps(doc).encode("utf-8"), owner)
         if old is not None and (old.host != host or old.serial != serial):
             bambu.CertPin(state / bambu.PIN_NAME).forget()
     except OSError:
@@ -134,7 +143,7 @@ def cmd_probe(args, out: TextIO) -> int:
     if cfg is None:
         print("The printer is not set up. Run: snaphouse printer setup", file=out)
         return 1
-    pin = bambu.CertPin(state_dir / bambu.PIN_NAME, args["chown"])
+    pin = bambu.CertPin(state_dir / bambu.PIN_NAME, args["owner"])
     try:
         session, pin_result = bambu.open_session(cfg, pin, port=args["port"], allow_address=args["allow_address"])
     except bambu.PinMismatch as exc:
@@ -186,7 +195,7 @@ def cmd_probe(args, out: TextIO) -> int:
         print(f"state: {view['state']}", file=out)
         print(f"percent: {view['percent'] if view['percent'] is not None else 'unknown'}", file=out)
         print(f"minutes left: {view['minutes_left'] if view['minutes_left'] is not None else 'unknown'}", file=out)
-    print("data flowing in cloud mode", file=out)
+    print("data flowing (the printer's mode was not changed)", file=out)
     return 0
 
 
@@ -253,7 +262,8 @@ def main(
     out: Optional[TextIO] = None,
     state_dir: Path = DEFAULT_STATE_DIR,
     board_data: Path = DEFAULT_BOARD_DATA,
-    chown: Callable[[Path], None] = chown_to_service,
+    owner: Callable[[], Optional[Tuple[int, int]]] = service_owner,
+    is_tty: Callable[[], bool] = lambda: sys.stdin.isatty(),
     port: int = bambu.PORT,
     allow_address: Callable[[str], bool] = bambu.lan_address_ok,
     wait_s: float = PROBE_WAIT_S,
@@ -264,7 +274,7 @@ def main(
     if len(argv) != 1 or argv[0] not in COMMANDS:
         print(USAGE, file=sys.stderr if out is sys.stdout else out)
         return 2
-    args = {"getpass": getpass_fn, "state_dir": Path(state_dir), "board_data": board_data, "chown": chown,
+    args = {"getpass": getpass_fn, "state_dir": Path(state_dir), "board_data": board_data, "owner": owner, "is_tty": is_tty,
             "port": port, "allow_address": allow_address, "wait_s": wait_s, "settle_s": settle_s}
     try:
         return COMMANDS[argv[0]](args, out)

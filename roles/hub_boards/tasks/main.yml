@@ -30,6 +30,8 @@
   ansible.builtin.file:
     path: /var/lib/snaphouse/boards
     state: directory
+    # The boards user owns this directory, so no root task here may follow a link it plants.
+    follow: false
     owner: boards
     group: boards
     mode: "0700"
@@ -39,6 +41,7 @@
   # Finished/Failed memory). The role never creates them; it only keeps them private.
   ansible.builtin.stat:
     path: "/var/lib/snaphouse/boards/{{ item }}"
+    follow: false
   loop:
     - printer.json
     - printer-cert.sha256
@@ -49,19 +52,23 @@
   ansible.builtin.file:
     path: "/var/lib/snaphouse/boards/{{ item.item }}"
     state: file
+    # The boards user can replace these files with a symlink (the service rewrites them
+    # with os.replace), so never follow one and skip anything that is not a plain file.
+    follow: false
     owner: boards
     group: boards
     mode: "0600"
   loop: "{{ hub_boards_printer_files.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: item.stat.exists
+  when: item.stat.exists and not item.stat.islnk
 
 - name: Create the public boards directory
   # board-data.json lives here, world-readable so nginx (www-data) can serve it.
   ansible.builtin.file:
     path: /var/lib/snaphouse/public/boards
     state: directory
+    follow: false
     owner: boards
     group: boards
     mode: "0755"

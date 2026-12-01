@@ -784,12 +784,16 @@ board is up, and not at all otherwise.
   and are null until the printer has reported them. `name` is the job name (at most 60 characters, extension
   removed), null when idle; it is personal data, so a frame shows it only on a large slot and never logs it.
   `finished` and `failed` stay until the next print starts (they never time out to idle) and carry
-  `finished_at` or `failed_at` (UTC, Z) so a reader can show how long ago; the hub keeps both in a private
-  state file, so a hub restart keeps them. `online` is false when the printer has sent nothing for 5 minutes;
-  the last value stays with `as_of` (the time of the last message, moved on at most once a minute while the
-  shown values are unchanged) and the usual `stale_after_s` 300 rule makes the block stale. `urgent` is
+  `finished_at` or `failed_at` (UTC, Z) so a reader can show how long ago; the hub keeps both, and the last
+  state, in a private state file, so a hub restart keeps them (an idle printer reads idle again at once; a
+  print in progress reappears when its first progress update arrives). `online` is the link, not the report
+  rate: an idle printer sends no report for hours, so `online` stays true while the connection answers its
+  keepalive (false after about 2 minutes without any packet, or 30 s after the link drops). `as_of` is the last
+  time the printer was heard from, keepalive replies included, moved on at most once a minute; a switched off
+  printer stops advancing it and the usual `stale_after_s` 300 rule makes the block stale. `urgent` is
   `"print_failed"` for 10 minutes after a move into FAILED, or after `print_error` first turns nonzero during a
-  print, and null otherwise; the frame treats it as an urgent event. Republished when state, percent (1 percent
+  print, and null otherwise; the frame treats it as an urgent event. A print the owner cancels also ends in
+  `failed` (`print_error` 50348044) but never sets `urgent`. Republished when state, percent (1 percent
   steps; a frame buckets as it wishes), minutes left, name, `online` or `urgent` changes.
 - *Origin rule.* `/board-data.json` and every `/api/boards/` route are for the home network only.
   nginx sets `X-Snaphouse-Origin` from homebody's `$snaphouse_origin` map; `/board-data.json` answers 403

@@ -319,3 +319,27 @@ def test_cross_repo_contract_documents_the_printer_block():
     text = (REPO / "docs/cross-repo-features.md").read_text()
     for needle in ('"print_failed"', "finished_at", "failed_at", "*Printer.*"):
         assert needle in text
+
+
+def test_no_task_touching_the_service_owned_directories_follows_links():
+    """The boards user owns these directories and can plant a symlink in them, so a root
+    task must never follow one (it would chown or chmod an arbitrary file)."""
+    watched = ("/var/lib/snaphouse/boards", "/var/lib/snaphouse/public/boards")
+    checked = 0
+    for task in _tasks():
+        module, args = _module(task)
+        if not module.endswith((".file", ".copy", ".template", ".stat")):
+            continue
+        target = str(args.get("path") or args.get("dest") or "")
+        if not any(target.startswith(w) for w in watched):
+            continue
+        checked += 1
+        assert args.get("follow") is False, f"{task.get('name')} must set follow: false"
+    assert checked >= 4  # the two directories and the printer files, so the scan is not vacuous
+
+
+def test_the_printer_file_task_skips_symlinks_and_is_scoped_to_files_that_exist():
+    task = [t for t in _find("file") if "printer_files" in str(t.get("loop", ""))][0]
+    when = str(task.get("when"))
+    assert "exists" in when and "islnk" in when
+    assert _module(task)[1]["follow"] is False

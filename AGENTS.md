@@ -1279,7 +1279,8 @@ bytes, a length at four bytes, refuses QoS 2 and any packet type a listener shou
 
 `lib/snaphouse/bambu.py` is the reader. It connects to the printer's TCP 8883 (a constant, not a setting) as
 user `bblp` with the LAN access code as the password and reads `device/<serial>/report`. The address must be
-private, unique-local or link-local (`lan_address_ok`), and `setup` refuses a global one.
+in 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7 or fe80::/10 (`lan_address_ok`, an explicit list: not
+`is_private`, which also admits 6to4, mapped and reserved ranges), checked at every connect and by `setup`.
 
 - **Secrets.** Host, serial and access code live only in `/var/lib/snaphouse/boards/printer.json`, mode 0600 in
   the 0700 boards directory, owned by the `boards` user. The reader refuses to run on a looser mode and logs only
@@ -1287,26 +1288,42 @@ private, unique-local or link-local (`lan_address_ok`), and `setup` refuses a gl
   ever logged, printed, put in an error text or in `board-data.json` (tests use canaries). The job name is not
   written to the state file either.
 - **Certificate pin.** The printer's certificate is self-signed. The leaf's SHA-256 is stored on the first
-  connect in `printer-cert.sha256` (0600). A different certificate is refused right after the handshake and
+  connect in `printer-cert.sha256` (0600), after the printer has accepted the login and the subscription, so a
+  wrong device is never pinned. A different certificate is refused right after the handshake and
   before CONNECT, so the access code never reaches it; the log says `printer certificate changed, not connecting`
   with the first 8 hex characters of each fingerprint. `snaphouse printer forget-cert` removes the pin
   (`setup` also removes it when the address or serial changes).
 - **Delta reports.** Bambu sends partial reports and a subscribe-only client cannot ask for a full one
   (`pushall` is a publish), so `PrinterState` merges fields as they arrive and a field is unknown until seen.
-  Until a `gcode_state` has been seen (or a Finished or Failed state was kept across a restart) the block's
-  `data` is null. Finished and Failed stay until the next print starts and show how long ago; they are kept in
-  `printer-state.json` (0600, no job name) so a restart keeps them. No message for 5 minutes reads `online:
-  false`. A move into FAILED, or a first nonzero `print_error` while printing, sets `urgent: "print_failed"` for
-  10 minutes.
+  Finished and Failed stay until the next print starts and show how long ago. `printer-state.json` (0600, no
+  job name) keeps them and the last `gcode_state`, so the nightly reboot does not blank the block: a persisted
+  Finished or Failed shows at once, a persisted IDLE shows idle at once (unless progress deltas say a print
+  began while the hub was down, then it is unknown), and a persisted RUNNING, PREPARE or PAUSE shows printing
+  or paused only once an `mc_percent` or `mc_remaining_time` delta arrives after the restart. Before any of
+  that, `data` is null.
+- **Online and as_of.** `online` means the link is alive, not that a report came lately: an idle printer sends
+  no reports for hours. Any completed packet (a report or a PINGRESP, answered every 30 s) is a heartbeat;
+  `online` is true while the last one is under 120 s old (30 s after the link drops, so a quick reconnect does
+  not flap), and the block's `as_of` is the last heartbeat (republished at most once a minute), so a printer
+  that is switched off drops the link, reads `online: false` and goes stale after `stale_after_s`. Bytes of a
+  packet that never completes do not count.
+- **Urgent.** A move into FAILED, or a first nonzero `print_error` while printing, sets `urgent:
+  "print_failed"` for 10 minutes. `print_error` 50348044 (`PRINT_ERROR_CANCELLED`, "task cancelled") is the
+  owner's own cancel: the state still reads `failed`, but it is never urgent (confirm on a real printer).
 - **Service.** `snaphouse-boards` starts the reader in a thread when `printer.json` exists and stops it when it
   goes; absent means `printer.data: null` and no log noise. The block is republished when a shown value changes
-  (percent in 1 percent steps) and its `as_of` moves at most once a minute otherwise. A reader failure never
+  (percent in 1 percent steps) and its `as_of` moves at most once a minute otherwise; a changed
+  `printer.json` (mtime or inode) restarts the reader, so `setup` takes effect without a service restart. A reader failure never
   touches the calendar or other blocks. The unit sets no IP filter (systemd cannot filter by port); the port
   and address rules are enforced in code.
-- **CLI** (`snaphouse printer`, root, on the hub): `setup` (hidden prompts, shapes checked, writes the file,
-  restarts nothing, and tells the owner to run `snaphouse printer probe`), `probe` (one-shot, read only: waits up to 60 s and prints only field names, state,
-  percent, minutes left, whether the certificate was pinned, and `data flowing in cloud mode` or `no data
-  received`), `forget-cert`, `status`. Hidden prompts go through an injectable `getpass` in tests.
+- **CLI** (`snaphouse printer`, root, on the hub): `setup` (refuses without a terminal, because getpass would
+  echo; hidden prompts, shapes checked, writes the file, restarts nothing, and tells the owner to run
+  `snaphouse printer probe`), `probe` (one-shot, read only: waits up to 60 s and prints only field names, state,
+  percent, minutes left, whether the certificate was pinned, and `data flowing (the printer's mode was not
+  changed)` or `no data received`), `forget-cert`, `status`. Root never changes ownership by path inside the
+  service-owned directory (the service user could swap a symlink in): files are created 0600 and `fchown`ed on
+  the open descriptor (`write_private`), the pin is read with `O_NOFOLLOW`, and the role's tasks on those
+  directories and files all set `follow: false` (a test scans for it). Hidden prompts go through an injectable `getpass` in tests.
 - **Verify.** `board_data.sh` also checks, when `printer.json` exists, that the files are private and the
   document carries a printer block. It never checks the block's age: a quiet printer must not fail an update.
 

@@ -688,3 +688,17 @@ def test_the_job_name_never_reaches_a_log(env, caplog):
     made[0].snap = (env.clock.t, printer_data())
     tick_service(svc, env, seconds=5)
     assert PRINTER_CANARY not in "\n".join(r.getMessage() for r in caplog.records)
+
+
+def test_changing_printer_json_restarts_the_reader(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    assert len(made) == 1
+    svc.tick()
+    assert len(made) == 1
+    path = env.state / "printer.json"
+    path.write_text('{"host": "changed"}')  # a new address: same name, new content and mtime
+    os.utime(path, ns=(1, 2))
+    svc.tick()
+    assert made[0].stopped == 1 and len(made) == 2 and made[1].started == 1
