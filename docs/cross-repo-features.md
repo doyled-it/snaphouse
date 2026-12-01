@@ -752,7 +752,10 @@ board is up, and not at all otherwise.
   listed). With no calendars linked the block is `{"calendars": [], "events": []}` with `as_of` null.
   `as_of` is the newest good fetch. Recurrence is expanded for DAILY, WEEKLY, MONTHLY and YEARLY
   (INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS, EXDATE, RECURRENCE-ID overrides);
-  other rule parts show the first instance only.
+  other rule parts show the first instance only. DTSTART is always the first occurrence and counts toward
+  COUNT, even when the rule would not pick it. A calendar id a board names that is not linked (ids are never
+  reused, so a removed one can linger) is ignored by readers. At most 6 calendars, and a board's calendar
+  option holds at most 6 ids (`calendars_max` in the boardspec table).
 - *Indoor, garage, litter.* Copied from `homebody.json` (the hub reads the file, never homebody's API)
   and republished within about 5 s of a change to it, using only the tile fields shown. `indoor` is the
   thermostat's `temperature_f`, `setpoint_f` and `mode`. `garage` is `door.state`, `since`,
@@ -790,6 +793,8 @@ written, and the calendar list never contains a link.
 - `POST /api/boards/calendars/color` `{"id", "color": "#rrggbb"|null}` (the key must be present). The
   owner's override; null falls back to the calendar's own color. Reply: the full list. 404 and 400 as above.
 - Other paths 404, other methods 405.
+
+*Fetch.* The 10 s limit is a total deadline over connect, headers and body.
 
 *Secrets.* The links live only in `/var/lib/snaphouse/boards/calendars.json` (mode 0600, directory 0700,
 owned by the service user) and are never logged, returned, put in an error or copied into

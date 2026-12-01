@@ -33,3 +33,11 @@ location = /board-data.json {
     default_type application/json;
     add_header Cache-Control "no-cache";
 }
+
+# board-data.json lives under the web server's public root, so without this a host that
+# lacked room_picker's `location /` (whose own root is elsewhere) would serve
+# /boards/board-data.json with no origin check. Nothing is meant to be served from
+# /boards/ by path, so deny it outright.
+location ^~ /boards/ {
+    return 404;
+}

@@ -42,6 +42,16 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+ProtectProc=invisible
+ProcSubset=pid
+# A backstop for the parser caps: a runaway parse is cut off, not left to starve the hub.
+MemoryMax=512M
+CPUQuota=50%
 
 [Install]
 WantedBy=multi-user.target

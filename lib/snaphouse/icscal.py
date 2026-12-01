@@ -26,6 +26,8 @@ from __future__ import annotations
 import calendar
 import http.client
 import re
+import socket
+import threading
 import time
 import unicodedata
 import urllib.parse
@@ -47,6 +49,11 @@ FETCH_TIMEOUT_S = 10.0
 MAX_REDIRECTS = 3
 #: Total expansion steps for one calendar parse (periods and candidate days).
 STEP_BUDGET = 400_000
+#: One rule's share of that, so a single hostile rule cannot starve the events after it.
+EVENT_BUDGET = 20_000
+#: What a rule still gets once the calendar-wide budget is gone, so an ordinary rule
+#: after a hostile one keeps working. At most MAX_EVENTS of these, so the total is bounded.
+FLOOR_BUDGET = 200
 _MAX_DEPTH = 8
 _MAX_INTERVAL = 1_000_000
 
@@ -76,6 +83,7 @@ class ParsedCalendar:
     events: List[Event] = field(default_factory=list)
     color: Optional[str] = None  # "#rrggbb" or None
     valid: bool = False  # looked like an iCalendar at all
+    steps: int = 0  # expansion work spent (bounded by STEP_BUDGET)
 
 
 class LinkRefused(ValueError):
@@ -133,13 +141,36 @@ Getter = Callable[[str, float, int], Tuple[int, Dict[str, str], bytes]]
 
 
 def http_get(url: str, timeout: float, max_bytes: int) -> Tuple[int, Dict[str, str], bytes]:
-    """One HTTPS GET with no redirects and no cookies. Reads at most max_bytes + 1."""
+    """One HTTPS GET with no redirects and no cookies. Reads at most max_bytes + 1.
+
+    ``timeout`` is a TOTAL deadline over connect, headers and body. A watchdog timer
+    shuts the socket down when it passes (that wakes a blocked read), every body read
+    is given only the time that is left, and a drip feed ends in a TimeoutError.
+    """
     parts = urllib.parse.urlsplit(url)
     path = parts.path or "/"
     if parts.query:
         path += "?" + parts.query
     deadline = time.monotonic() + timeout
+    expired = threading.Event()
     conn = http.client.HTTPSConnection(parts.hostname, timeout=timeout)
+
+    def abort() -> None:
+        expired.set()
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def check() -> None:
+        if expired.is_set() or time.monotonic() > deadline:
+            raise TimeoutError("deadline")
+
+    watchdog = threading.Timer(timeout, abort)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         conn.request(
             "GET",
@@ -151,23 +182,35 @@ def http_get(url: str, timeout: float, max_bytes: int) -> Tuple[int, Dict[str, s
                 "Connection": "close",
             },
         )
+        check()
         resp = conn.getresponse()
+        check()
         headers = {k.lower(): v for k, v in resp.getheaders()}
         body = b""
         if resp.status == 200:
             chunks: List[bytes] = []
             total = 0
             while total <= max_bytes:
-                chunk = resp.read(min(65536, max_bytes + 1 - total))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("deadline")
+                sock = getattr(conn, "sock", None)
+                if sock is not None:
+                    sock.settimeout(max(0.05, remaining))
+                chunk = resp.read1(min(65536, max_bytes + 1 - total))
+                check()
                 if not chunk:
                     break
                 chunks.append(chunk)
                 total += len(chunk)
-                if time.monotonic() > deadline:
-                    raise TimeoutError("deadline")
             body = b"".join(chunks)
         return resp.status, headers, body
+    except (OSError, http.client.HTTPException):
+        if expired.is_set() or time.monotonic() > deadline:
+            raise TimeoutError("deadline") from None
+        raise
     finally:
+        watchdog.cancel()
         conn.close()
 
 
@@ -433,7 +476,7 @@ def _parse_rule(value: str) -> Optional[_Rule]:
             return None
         rule.interval = max(1, min(int(parts.get("INTERVAL", "1")), _MAX_INTERVAL))
         if "COUNT" in parts:
-            rule.count = max(0, int(parts["COUNT"]))
+            rule.count = max(1, int(parts["COUNT"]))
         rule.until = parts.get("UNTIL")
         for token in (t.strip().upper() for t in parts.get("BYDAY", "").split(",") if t.strip()):
             m = _BYDAY.match(token)
@@ -453,23 +496,55 @@ def _parse_rule(value: str) -> Optional[_Rule]:
 
 
 class _Budget:
+    """The calendar-wide expansion budget; ``used`` is the work actually done."""
+
     def __init__(self, steps: int) -> None:
         self.left = steps
+        self.used = 0
+
+
+class _Sub:
+    """One rule's slice of the budget. Work is charged to both, never past either.
+
+    A rule that starts after the calendar-wide budget is spent gets a small floor
+    allowance of its own instead, enough for any ordinary rule.
+    """
+
+    def __init__(self, parent: _Budget, limit: int) -> None:
+        self.parent = parent
+        self.floor = parent.left <= 0
+        self.left = min(limit, FLOOR_BUDGET) if self.floor else limit
+
+    @property
+    def ok(self) -> bool:
+        return self.left > 0 and (self.floor or self.parent.left > 0)
+
+    def spend(self, n: int = 1) -> None:
+        n = max(0, min(n, self.left, self.left if self.floor else self.parent.left))
+        self.left -= n
+        if not self.floor:
+            self.parent.left -= n
+        self.parent.used += n
 
 
 def _week_start(day: date, wkst: int) -> date:
     return day - timedelta(days=(day.weekday() - wkst) % 7)
 
 
-def _month_days(rule: _Rule, year: int, month: int, start: date) -> List[int]:
+def _month_days(rule: _Rule, year: int, month: int, start: date, sub: _Sub) -> List[int]:
+    """Days of one month the rule selects. Weekday hits come from arithmetic, and the
+    work done is charged to ``sub`` (so a rule with every BYDAY and BYMONTH is not free)."""
     ndays = calendar.monthrange(year, month)[1]
+    first_wd = date(year, month, 1).weekday()
+    sub.spend(1 + ndays)
     days = set(range(1, ndays + 1))
     if rule.bymonthday:
         days = {d if d > 0 else ndays + d + 1 for d in rule.bymonthday} & days
     if rule.byday:
         chosen = set()
         for ordinal, wd in rule.byday:
-            hits = [d for d in range(1, ndays + 1) if date(year, month, d).weekday() == wd]
+            hits = list(range(1 + (wd - first_wd) % 7, ndays + 1, 7))
+            sub.spend(1 + len(hits))
             if ordinal is None:
                 chosen.update(hits)
             else:
@@ -482,7 +557,7 @@ def _month_days(rule: _Rule, year: int, month: int, start: date) -> List[int]:
     return sorted(days)
 
 
-def _period_dates(rule: _Rule, start: date, k: int) -> Tuple[date, List[date]]:
+def _period_dates(rule: _Rule, start: date, k: int, sub: _Sub) -> Tuple[date, List[date]]:
     """The first day of period ``k`` and its sorted candidate dates."""
     n = k * rule.interval
     if rule.freq == "DAILY":
@@ -511,13 +586,15 @@ def _period_dates(rule: _Rule, start: date, k: int) -> Tuple[date, List[date]]:
         first = date(year, month, 1)
         if rule.bymonth and month not in rule.bymonth:
             return first, []
-        return first, [date(year, month, d) for d in _month_days(rule, year, month, start)]
+        return first, [date(year, month, d) for d in _month_days(rule, year, month, start, sub)]
     year = start.year + n
     first = date(year, 1, 1)
     months = sorted(rule.bymonth) or [start.month]
     out = []
     for month in months:
-        out.extend(date(year, month, d) for d in _month_days(rule, year, month, start))
+        if not sub.ok:
+            break
+        out.extend(date(year, month, d) for d in _month_days(rule, year, month, start, sub))
     return first, out
 
 
@@ -535,18 +612,27 @@ def _fast_forward(rule: _Rule, start: date, target: date) -> int:
     return max(0, steps // rule.interval - 1)
 
 
-def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lookback: int, budget: _Budget):
-    """Naive local start datetimes of a rule, ascending, from near the window on."""
+def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lookback: int, sub: _Sub):
+    """Naive local start datetimes of a rule, ascending.
+
+    DTSTART is always the first occurrence (RFC 5545), whether or not the rule would
+    pick it, and it counts toward COUNT. The rule's own picks follow, from near the
+    window on when there is no COUNT. When the budget runs out the instances so far
+    stand, so a rule too expensive to expand still shows its first instance.
+    """
     start_date, start_time = start.date(), start.time()
+    yield start
+    seen = 1
+    if rule.count is not None and seen >= rule.count:
+        return
     k = 0
     if rule.count is None:
         k = _fast_forward(rule, start_date, win_start - timedelta(days=lookback))
-    seen = 0
     limit = win_end + timedelta(days=2)
     try:
-        while budget.left > 0:
-            budget.left -= 1
-            first, days = _period_dates(rule, start_date, k)
+        while sub.ok:
+            sub.spend(1)
+            first, days = _period_dates(rule, start_date, k, sub)
             if rule.bysetpos and days:
                 picked = []
                 for pos in rule.bysetpos:
@@ -555,8 +641,8 @@ def _candidates(rule: _Rule, start: datetime, win_start: date, win_end: date, lo
                         picked.append(days[idx])
                 days = sorted(set(picked))
             for day in days:
-                budget.left -= 1
-                if day < start_date:
+                sub.spend(1)
+                if day <= start_date:
                     continue
                 seen += 1
                 if rule.count is not None and seen > rule.count:
@@ -641,7 +727,8 @@ def _instances(raw: _Raw, house: tzinfo, win_start: datetime, win_end: datetime,
         until = None
     else:
         lookback = min((duration.days if not all_day else days) + 2, 400)
-        gen = _candidates(rule, start_local, win_start.date(), win_end.date(), lookback, budget)
+        gen = _candidates(rule, start_local, win_start.date(), win_end.date(), lookback,
+                          _Sub(budget, EVENT_BUDGET))
         count_cap = MAX_OCCURRENCES
         until = None
         if rule.until:
@@ -781,7 +868,7 @@ def _parse(data: object, now: datetime, tz: tzinfo) -> ParsedCalendar:
         if len(found) >= MAX_EVENTS:
             break
     found.sort(key=lambda e: (_utc(e.start), e.title))
-    return ParsedCalendar(found[:MAX_EVENTS], color, valid)
+    return ParsedCalendar(found[:MAX_EVENTS], color, valid, budget.used)
 
 
 def parse_calendar(data: object, *, now: datetime, tz: tzinfo) -> ParsedCalendar:

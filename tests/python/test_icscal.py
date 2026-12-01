@@ -499,7 +499,7 @@ def test_http_getter_sends_no_cookies_and_names_the_repo(monkeypatch):
         def __init__(self):
             self.sent = False
 
-        def read(self, n):
+        def read1(self, n):
             if self.sent:
                 return b""
             self.sent = True
@@ -526,3 +526,135 @@ def test_http_getter_sends_no_cookies_and_names_the_repo(monkeypatch):
     assert "cookie" not in sent
     assert "github.com/doyled-it/snaphouse" in sent["user-agent"]
     assert seen["timeout"] <= 10.0
+
+
+# --------------------------------------------------------------------------- #
+# fix round 1: hostile rule cost, DTSTART first, total fetch deadline
+# --------------------------------------------------------------------------- #
+
+import socket
+import time
+
+
+def _hostile_yearly(copies=120):
+    rule = ("RRULE:FREQ=YEARLY;COUNT=999999;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;"
+            "BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=1")
+    return [f"UID:h{i}\nDTSTART:00010101T100000Z\nDTEND:00010101T110000Z\n{rule}\nSUMMARY:Hostile"
+            for i in range(copies)]
+
+
+def test_hostile_yearly_calendar_parses_quickly_and_later_events_survive():
+    text = cal(*_hostile_yearly(),
+               "UID:ok\nDTSTART:20260308T130000\nDTEND:20260308T140000\nRRULE:FREQ=DAILY\nSUMMARY:Ordinary")
+    assert len(text) > 20_000
+    started = time.monotonic()
+    parsed = run(text)
+    assert time.monotonic() - started < 3.0
+    assert parsed.steps <= icscal.STEP_BUDGET + icscal.MAX_EVENTS * icscal.FLOOR_BUDGET
+    assert [e.title for e in parsed.events if e.title == "Ordinary"] == ["Ordinary", "Ordinary"]
+
+
+def test_each_event_has_its_own_budget():
+    daily = "UID:d{i}\nDTSTART:19000101T090000\nDTEND:19000101T091500\nRRULE:FREQ=DAILY;COUNT=99999999\nSUMMARY:Old{i}"
+    ok = "UID:ok\nDTSTART:20260306T100000\nDTEND:20260306T101500\nRRULE:FREQ=DAILY\nSUMMARY:Ordinary"
+    parsed = run(cal(*[daily.format(i=i) for i in range(5)], ok))
+    assert "Ordinary" in [e.title for e in parsed.events]
+    assert parsed.steps <= icscal.STEP_BUDGET + icscal.MAX_EVENTS * icscal.FLOOR_BUDGET
+
+
+def test_one_rule_cannot_spend_more_than_its_share(monkeypatch):
+    monkeypatch.setattr(icscal, "EVENT_BUDGET", 50)
+    ev = "UID:d\nDTSTART:20260306T070000\nDTEND:20260306T071500\nRRULE:FREQ=DAILY;COUNT=99999\nSUMMARY:Daily"
+    assert run(cal(ev)).steps <= 60
+
+
+def test_calendar_budget_spent_leaves_first_instances_not_nothing(monkeypatch):
+    monkeypatch.setattr(icscal, "STEP_BUDGET", 10)
+    evs = [f"UID:u{i}\nDTSTART:20260308T0{i}0000\nDTEND:20260308T0{i}3000\nRRULE:FREQ=DAILY;COUNT=99999\nSUMMARY:E{i}"
+           for i in range(1, 6)]
+    assert {e.title for e in run(cal(*evs)).events} == {f"E{i}" for i in range(1, 6)}
+
+
+def test_dtstart_is_the_first_occurrence_even_when_the_rule_does_not_match_it():
+    # 6 March 2026 is a Friday; the rule asks for Saturdays. RFC 5545: DTSTART still counts.
+    ev = ("UID:w\nDTSTART;TZID=America/New_York:20260306T090000\nDTEND;TZID=America/New_York:20260306T100000\n"
+          "RRULE:FREQ=WEEKLY;BYDAY=SA;COUNT={n}\nSUMMARY:Odd")
+    now = datetime(2026, 3, 6, 8, 0, tzinfo=TZ)
+    assert [e.start.day for e in run(cal(ev.format(n=1)), now).events] == [6]
+    assert [e.start.day for e in run(cal(ev.format(n=2)), now).events] == [6, 7]
+    # A matching DTSTART is not counted twice.
+    ok = ev.replace("20260306", "20260307").format(n=1)
+    assert [e.start.day for e in run(cal(ok), now).events] == [7]
+
+
+def test_dtstart_first_occurrence_respects_exdate():
+    ev = ("UID:w\nDTSTART:20260306T090000\nDTEND:20260306T100000\nRRULE:FREQ=WEEKLY;BYDAY=SA\n"
+          "EXDATE:20260306T090000\nSUMMARY:Odd")
+    now = datetime(2026, 3, 6, 8, 0, tzinfo=TZ)
+    assert [e.start.day for e in run(cal(ev), now).events] == [7]
+
+
+class _Drip:
+    """A local HTTP server that sends headers then one byte every 50 ms, never finishing."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.hold_headers = False
+        import threading
+
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        conn, _ = self.sock.accept()
+        try:
+            conn.recv(4096)
+            if self.hold_headers:
+                time.sleep(30)
+                return
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+            for _ in range(600):
+                conn.sendall(b"x")
+                time.sleep(0.05)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+
+def _local_connection(monkeypatch, port):
+    monkeypatch.setattr(
+        icscal.http.client, "HTTPSConnection",
+        lambda host, timeout=None, **kw: icscal.http.client.HTTPConnection("127.0.0.1", port, timeout=timeout),
+    )
+
+
+def test_a_drip_feed_ends_at_the_total_deadline(monkeypatch):
+    server = _Drip()
+    _local_connection(monkeypatch, server.port)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        icscal.http_get(GOOD, 0.6, icscal.MAX_BODY_BYTES)
+    assert time.monotonic() - started < 2.5
+
+
+def test_a_server_that_never_sends_headers_ends_at_the_deadline(monkeypatch):
+    server = _Drip()
+    server.hold_headers = True
+    _local_connection(monkeypatch, server.port)
+    started = time.monotonic()
+    with pytest.raises((TimeoutError, OSError)):
+        icscal.http_get(GOOD, 0.6, icscal.MAX_BODY_BYTES)
+    assert time.monotonic() - started < 2.5
+
+
+def test_fetch_reports_a_drip_as_a_timeout(monkeypatch):
+    server = _Drip()
+    _local_connection(monkeypatch, server.port)
+    started = time.monotonic()
+    with pytest.raises(icscal.FetchError) as exc:
+        icscal.fetch(GOOD, timeout=0.6)
+    assert exc.value.code == "timeout"
+    assert time.monotonic() - started < 2.5

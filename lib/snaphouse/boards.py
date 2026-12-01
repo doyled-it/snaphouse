@@ -38,12 +38,13 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from snaphouse import boarddata, icscal
+from snaphouse import boarddata, boardspec, icscal
 
 DEFAULT_PORT = 8785
 GUARD_HEADER = "X-Snaphouse"
 ORIGIN_HEADER = "X-Snaphouse-Origin"
-MAX_CALENDARS = 6
+#: One cap for the service and for a board's calendar option (boardspec).
+MAX_CALENDARS = boardspec.CALENDARS_MAX
 FETCH_EVERY_S = 300
 STAGGER_S = 20
 BACKOFF_FIRST_S = 60
@@ -255,6 +256,10 @@ class BoardsService:
         with self._lock:
             if len(self._cals) >= MAX_CALENDARS:
                 raise ApiError(409, "Six calendars at most. Remove one first.")
+            # Checked again: two requests for one link can both pass the first check
+            # while their confirming fetches run.
+            if any(c.link == link for c in self._cals.values()):
+                raise ApiError(409, "That calendar is already added.")
             cid = f"cal-{self._next_id}"
             entry = {"id": cid, "kind": kind, "link": link,
                      "added": now.astimezone(self._tz).date().isoformat(), "color": color}

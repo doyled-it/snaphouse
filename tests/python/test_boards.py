@@ -220,6 +220,31 @@ def test_add_with_an_owner_color_and_color_changes(env):
     assert exc.value.status == 400
 
 
+def test_two_concurrent_adds_of_one_link_store_it_once(env):
+    gate = threading.Barrier(2, timeout=5)
+    inner = env.fetcher
+
+    def slow(link):
+        gate.wait()  # both requests are past the duplicate check before either stores
+        return inner(link)
+
+    env.svc._fetcher = slow
+    results = []
+
+    def go():
+        try:
+            add(env)
+            results.append("ok")
+        except boards.ApiError as exc:
+            results.append(exc.status)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join(10) for t in threads]
+    assert sorted(map(str, results)) == ["409", "ok"]
+    assert len(env.svc.list_calendars()) == 1
+
+
 def test_remove(env):
     add(env)
     assert env.svc.remove_calendar("cal-1") == []

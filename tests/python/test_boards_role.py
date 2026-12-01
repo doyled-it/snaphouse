@@ -122,6 +122,22 @@ def test_unit_is_confined_to_its_two_directories():
     assert re.search(r"^UMask=0077$", unit, re.M)
 
 
+def test_unit_has_the_extra_hardening_for_hostile_input():
+    unit = _render(UNIT_TEMPLATE)
+    for line in ("ProtectKernelLogs=yes", "ProtectClock=yes", "ProtectHostname=yes", "RestrictRealtime=yes",
+                 "ProtectProc=invisible", "ProcSubset=pid", "SystemCallFilter=@system-service"):
+        assert re.search(rf"^{re.escape(line)}$", unit, re.M), line
+    assert re.search(r"^MemoryMax=\d+[MG]$", unit, re.M)
+    assert re.search(r"^CPUQuota=\d+%$", unit, re.M)
+
+
+def test_the_public_boards_directory_is_never_reachable_by_path():
+    # board-data.json sits under the web root, so without room_picker's `location /` a
+    # request for /boards/board-data.json would skip the origin check. Deny it outright.
+    block = _block(_render(NGINX_TEMPLATE), "location ^~ /boards/ {")
+    assert "return 404;" in block and "root " not in block and "alias " not in block
+
+
 def test_unit_carries_no_secret_or_household_value():
     unit = _code(_render(UNIT_TEMPLATE))
     assert "calendar." not in unit and "http" not in unit.lower()
@@ -160,7 +176,7 @@ def test_board_data_is_home_only_no_cache_and_served_from_the_boards_dir():
 
 def test_no_other_location_serves_board_data_or_the_state_directory():
     conf = _code(_render(NGINX_TEMPLATE))
-    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 2
+    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 3
     assert STATE_DIR not in conf and "calendars.json" not in conf
 
 
