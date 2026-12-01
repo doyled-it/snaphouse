@@ -154,9 +154,6 @@ def test_blocks_without_options_refuse_any():
     slots = [{"block": "garage", "options": {"x": 1}}] + [None] * 4
     with pytest.raises(BoardSpecError):
         validate_board(_board(slots=slots))
-    slots = [{"block": "garage", "options": None}] + [None] * 4
-    with pytest.raises(BoardSpecError):
-        validate_board(_board(slots=slots))
 
 
 def test_calendar_options():
@@ -202,3 +199,17 @@ def test_bool_is_not_a_string_or_list_anywhere():
         validate_board(_board(name=True))
     with pytest.raises(BoardSpecError):
         validate_board("not a dict")
+
+
+def test_null_options_mean_the_default_for_every_block():
+    for block in boardspec.BLOCKS:
+        slots = [{"block": block, "options": None}] + [None] * 4
+        out = validate_board(_board(slots=slots))["slots"][0]
+        assert out == {"block": block, "options": boardspec.default_options(block)}
+
+
+def test_names_with_control_characters_are_refused():
+    for bad in ("Desk\nTwo", "Desk\x00", "A\tB", "Desk\x7f", "Desk Two"):
+        with pytest.raises(BoardSpecError):
+            validate_board(_board(name=bad))
+    assert validate_board(_board(name="Desk é 2"))["name"] == "Desk é 2"

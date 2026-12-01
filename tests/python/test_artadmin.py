@@ -1590,6 +1590,7 @@ def test_show_board_command(client):
     hold = datetime.fromisoformat(command["hold_until"])
     assert hold.utcoffset() is not None
     assert hold - issued == timedelta(minutes=10)
+    assert hold.isoformat() == (issued + timedelta(minutes=10)).isoformat()
     assert _control(client.app)["command"] == command
 
 
@@ -1625,3 +1626,30 @@ def test_old_stored_command_publishes_null_board_fields(tmp_path):
     app.publish()
     command = _control(app)["command"]
     assert command["board"] is None and command["hold_until"] is None
+
+
+def test_schedule_null_gap_is_a_400_and_absent_keeps_it(client):
+    _save_board(client)
+    client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": [], "gap_minutes": 20})
+    status, body = client.post_json(
+        "/api/frame/schedule", {"frame": FRAME, "schedule": [], "gap_minutes": None}
+    )
+    assert status == 400 and body["error"]
+    assert _frame_doc(client.app)["frames"][FRAME]["gap_minutes"] == 20
+    status, body = client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": []})
+    assert status == 200 and body["gap_minutes"] == 20
+
+
+def test_hold_until_is_exactly_ten_minutes_after_issue_under_a_fixed_clock(tmp_path):
+    app = _make_app(tmp_path)
+    app.library._clock = lambda: 1_700_000_000.0
+    app.frame.save_board(_board_for_clock())
+    command = app.library.command("show_board", None, FRAME, "desk-day")
+    issued = datetime.fromisoformat(command["issued_at"])
+    assert issued.timestamp() == 1_700_000_000.0
+    assert datetime.fromisoformat(command["hold_until"]).timestamp() == 1_700_000_600.0
+    assert datetime.fromisoformat(command["hold_until"]).utcoffset() is not None
+
+
+def _board_for_clock():
+    return json.loads(json.dumps(_BOARD))

@@ -512,7 +512,11 @@ required (`frame` may not be `null`, since a board is shown on one frame), `piec
 an unknown board or frame is a 404, a malformed id or a missing field a 400. Every other action
 refuses a `board` (400). The command bypasses the gap and quiet hours, as commands do. A frame that
 does not know `show_board` reads an unknown action as no action (nightstand's `artcontrol._ACTIONS`
-check leaves `action` as `None`), so an older frame ignores it.
+check leaves `action` as `None`), so an older frame shows nothing different. It does still record the
+command's `seq` as applied, and it writes `applied_seq` only when the commanded piece is on the panel,
+so an older frame never confirms a `show_board`. Until the frame ships board support, a reader of
+`frame.json` (the page's change flow, the hub's frame follower) must expect the 90 s no-confirmation
+path for `show_board`, or not start change feedback for it.
 
 **Frame crop (`POST /api/art/crop`).** The page writes, the hub stores and publishes, nightstand
 reads. Body `{"id": "<piece id>", "crop": {"x", "y", "w", "h"} | null}`; a box saves, `null`
@@ -647,8 +651,10 @@ strict types apply (a bool is not an int or a string).
 | `calendar` | large, wide | `{"calendars": null \| [id, ...]}`: `null` is all linked calendars; ids match `^[a-z0-9-]{1,32}$`, 1 to 8, no duplicates |
 | `printer` | large, wide, small | `{"printer": null \| id}`: `null` is whichever is printing; same id pattern |
 
-A slot whose block does not fit its size is refused. A missing `options` takes the block's default
-(`{"calendars": null}`, `{"printer": null}`, or `{}`).
+A slot whose block does not fit its size is refused. A missing `options`, or `"options": null`, takes the block's default
+(`{"calendars": null}`, `{"printer": null}`, or `{}`) for every block; the stored and published slot
+always carries the full options object. A board name is trimmed and must be printable (no control
+characters, newlines or tabs).
 
 *Per frame.* Each `frames[<id>]` gains `schedule` (default `[]`, at most 14 entries) and `gap_minutes`
 (default 10), always present, so a frame always sees both keys. An entry is
@@ -680,7 +686,8 @@ failure, like the other frame writes. They hold no personal data, so there is no
   entry or a pin uses it ("That board is used by a schedule. Remove it from the schedule first." or
   "That board is used by a pin. Unpin it first."); nothing cascades. Reply `{"id"}`.
 - `POST /api/frame/schedule` takes `{"frame", "schedule": [...], "gap_minutes"?}` and replaces that
-  frame's whole schedule (and the gap when given; otherwise the stored gap stays). The new schedule
+  frame's whole schedule (and the gap when given; leaving `gap_minutes` out keeps the stored gap, and
+an explicit `null` is a 400). The new schedule
   is checked against the new gap together, so raising the gap above an existing alternation is
   refused. Unknown frame 404; a missing or malformed field 400. Reply `{"schedule", "gap_minutes"}`.
   Refusals the page can show as written: an overlap names both entries by board name and time (`"Desk"

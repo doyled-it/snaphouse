@@ -260,11 +260,12 @@ class FrameControl:
     # -- published document ------------------------------------------------- #
 
     def document(self) -> dict:
-        """The ``/frame-control.json`` document: ``settings`` and ``frames``.
+        """The ``/frame-control.json`` document: ``settings``, ``boards`` and ``frames``.
 
         ``frames`` lists exactly the known frame ids (from the inventory), each as
-        ``{"quiet_hours", "pin"}``: the per-frame quiet-hours override (``null``
-        falls back to the shared ``settings.quiet_hours``) and the per-frame pin.
+        ``{"quiet_hours", "pin", "schedule", "gap_minutes"}``: the per-frame
+        quiet-hours override (``null`` falls back to the shared
+        ``settings.quiet_hours``), the per-frame pin, and the board schedule and gap.
         The private per-frame sequence counter never appears here; a frame reads
         only the settings and its own quiet hours and pin (the pin carries its own
         ``seq`` when set).
@@ -830,7 +831,8 @@ class FrameControl:
         return state
 
     def _normalize_frame(self, entry, board_names: Optional[dict] = None) -> dict:
-        """Coerce one stored frame entry into a trusted ``{quiet_hours, pin, seq}``.
+        """Coerce one stored frame entry into a trusted
+        ``{quiet_hours, pin, seq, schedule, gap_minutes}``.
 
         A hand-edited or older entry falls back to the frame default rather than
         crashing a request. The counter is kept at or above the stored pin's seq so
@@ -885,17 +887,10 @@ class FrameControl:
         """Fold an old single-frame document's top-level pin into the legacy frame."""
         if not self.legacy_frame or self.legacy_frame not in state["frames"]:
             return
-        migrated = self._default_frame()
-        pin = data.get("pin")
-        if isinstance(pin, dict) and pin.get("what") in WHATS:
-            migrated["pin"] = pin
-        seq = data.get("seq")
-        if isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
-            migrated["seq"] = seq
-        if isinstance(migrated["pin"], dict):
-            pin_seq = migrated["pin"].get("seq")
-            if isinstance(pin_seq, int) and not isinstance(pin_seq, bool):
-                migrated["seq"] = max(migrated["seq"], pin_seq)
+        board_names = {b["id"]: b["name"] for b in state["boards"]}
+        migrated = self._normalize_frame(
+            {"pin": data.get("pin"), "seq": data.get("seq")}, board_names
+        )
         state["frames"][self.legacy_frame] = migrated
 
     def _normalize_quiet_hours(self, value) -> dict:

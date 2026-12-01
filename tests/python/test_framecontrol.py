@@ -935,7 +935,7 @@ def test_legacy_top_level_pin_migrates_to_the_nightstand(tmp_path):
     frame = FrameControl(state, frames=[FRAME, OTHER], legacy_frame=FRAME)
     frames = frame.document()["frames"]
     # The old pin is now the nightstand's; the office starts clean.
-    assert frames[FRAME]["pin"] == legacy_pin
+    assert frames[FRAME]["pin"] == {**legacy_pin, "board": None}
     assert frames[OTHER]["pin"] is None
     # The shared settings survive the migration.
     assert frame.document()["settings"]["now_playing_kinds"] == ["music", "podcast"]
@@ -1409,3 +1409,43 @@ def test_state_persists_across_instances(tmp_path):
     again = _make(tmp_path, frames=[FRAME, OTHER])
     assert again.document() == control.document()
     assert again.document()["frames"][FRAME]["gap_minutes"] == 15
+
+
+def test_legacy_single_frame_state_gets_board_schedule_and_gap(tmp_path):
+    control = _make(tmp_path, frames=[FRAME, OTHER], legacy_frame=FRAME)
+    control.state.parent.mkdir(parents=True)
+    control.state.write_text(json.dumps({
+        "settings": {},
+        "pin": {"what": "art", "piece": "a.jpg", "until": None, "seq": 3, "set_at": "x"},
+        "seq": 3,
+    }))
+    frame = control.document()["frames"][FRAME]
+    assert frame["pin"]["what"] == "art"
+    assert frame["pin"]["board"] is None
+    assert frame["schedule"] == []
+    assert frame["gap_minutes"] == 10
+
+
+def test_legacy_pin_on_a_missing_board_reads_as_no_pin(tmp_path):
+    control = _make(tmp_path, frames=[FRAME], legacy_frame=FRAME)
+    control.state.parent.mkdir(parents=True)
+    control.state.write_text(json.dumps({
+        "pin": {"what": "board", "board": "ghost", "until": None, "seq": 3, "set_at": "x"},
+        "seq": 3,
+    }))
+    assert control.document()["frames"][FRAME]["pin"] is None
+    assert control.pin(FRAME, "weather", "forever")["seq"] == 5
+
+
+def test_a_refused_schedule_write_leaves_schedule_and_gap_unchanged(tmp_path):
+    control = _with_boards(tmp_path)
+    control.set_schedule(FRAME, [_entry(alt=20)], gap_minutes=15)
+    before = control.document()
+    for schedule, gap in (
+        ([_entry(), _entry(board="evening", start="16:00", end="18:00")], 30),
+        ([_entry(alt=5)], 10),
+        ([_entry(alt=15)], 25),
+    ):
+        with pytest.raises(ArtError):
+            control.set_schedule(FRAME, schedule, gap_minutes=gap)
+        assert control.document() == before

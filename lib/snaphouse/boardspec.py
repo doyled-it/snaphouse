@@ -75,7 +75,7 @@ def _source_id(value) -> bool:
 
 def validate_options(block: str, options) -> dict:
     """Return the cleaned options for ``block``; raise ``BoardSpecError`` if bad."""
-    if options is None and block in ("calendar", "printer"):
+    if options is None:
         return default_options(block)
     if not isinstance(options, dict):
         raise BoardSpecError("That block has options that are not valid.")
@@ -128,6 +128,8 @@ def validate_name(name) -> str:
     trimmed = name.strip()
     if not trimmed or len(trimmed) > BOARD_NAME_MAX:
         raise BoardSpecError(f"A board name is 1 to {BOARD_NAME_MAX} characters.")
+    if not trimmed.isprintable():
+        raise BoardSpecError("A board name can only use printable characters.")
     return trimmed
 
 

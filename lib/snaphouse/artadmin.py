@@ -578,6 +578,8 @@ class ArtAdmin:
         frame = _require_str(data, "frame")
         if "schedule" not in data:
             raise ArtError(400, "The schedule must be a list.")
+        if "gap_minutes" in data and data["gap_minutes"] is None:
+            raise ArtError(400, "The gap must be a number of minutes, or left out.")
         return self.frame.set_schedule(frame, data["schedule"], data.get("gap_minutes"))
 
 
