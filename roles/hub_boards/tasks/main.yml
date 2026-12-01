@@ -1,0 +1,115 @@
+---
+# The hub's boards service (design: docs/superpowers/specs/2026-11-30-frame-boards-design.md,
+# "Board data"). One loopback service, snaphouse-boards, that keeps the owner's private
+# calendar links, fetches them, and publishes board-data.json for the frames. LAN only;
+# there is no inbound access from the internet (AGENTS.md). nginx tells it where each
+# request came from (X-Snaphouse-Origin, from homebody_bootstrap's map), so this role
+# must only run on a host that also runs homebody_bootstrap (a test pins it).
+#
+# Nothing identifying lives in this role. The calendar links are entered through the
+# API, stored 0600 in a 0700 directory owned by the service user, and never leave it.
+
+- name: Create the boards group
+  ansible.builtin.group:
+    name: boards
+    system: true
+
+- name: Create the boards user
+  # A system account with no login. It owns the private state directory and its own
+  # public subdirectory only; the shared public root is never chowned from here.
+  ansible.builtin.user:
+    name: boards
+    group: boards
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/snaphouse/boards
+    create_home: false
+
+- name: Create the private boards state directory
+  # Holds calendars.json (the links, 0600). Only the service user can enter it.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/boards
+    state: directory
+    owner: boards
+    group: boards
+    mode: "0700"
+
+- name: Create the public boards directory
+  # board-data.json lives here, world-readable so nginx (www-data) can serve it.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/public/boards
+    state: directory
+    owner: boards
+    group: boards
+    mode: "0755"
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the boards service unit
+  ansible.builtin.template:
+    src: snaphouse-boards.service.j2
+    dest: /etc/systemd/system/snaphouse-boards.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for hub_boards
+    - Restart the boards service
+
+- name: Proxy the boards API and serve board-data.json through nginx
+  # Drops into the web role's include dir as its own file.
+  ansible.builtin.template:
+    src: boards.conf.j2
+    dest: /etc/nginx/snaphouse.d/boards.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_boards
+
+- name: Install the board data verify check
+  ansible.builtin.copy:
+    src: verify.d/board_data.sh
+    dest: /etc/snaphouse/verify.d/board_data.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# The service runs its code in place from /opt/snaphouse, so restart it when its
+# modules change on a self-update. boards.py is the service, boarddata.py builds the
+# document and icscal.py reads the calendars. Gated on the on-device checkout (absent
+# in the CI container).
+- name: Record the boards module digests so the service restarts when they change
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', '/opt/snaphouse/lib/snaphouse/' ~ item) | hash('sha1') }}\n"
+    dest: "/etc/snaphouse/{{ item | replace('.py', '') }}.sha1"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - boards.py
+    - boarddata.py
+    - icscal.py
+  when: common_systemd_init
+  notify: Restart the boards service
+
+# Reload nginx and systemd now if their config changed, so the proxy and the unit are
+# live before `snaphouse verify` runs at the end of this apply. Every handler is gated
+# on systemd, so this is a no-op in the CI container.
+- name: Reload services now if their config changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the boards service
+  ansible.builtin.systemd_service:
+    name: snaphouse-boards.service
+    enabled: true
+    state: started
+  # Only on a real systemd host; the CI container has no running init.
+  when: common_systemd_init
+  tags:
+    - service

@@ -48,6 +48,9 @@ the last-good commit if the apply or verify fails.
   homebody's litter module also reaches Whisker for the litter box account:
   `ub.prod.iothings.site`, `pet-profile.iothings.site` and Cognito's sign-in endpoint
   `cognito-idp.us-east-1.amazonaws.com`;
+  the hub's boards service also fetches the owner's private calendar links from
+  `calendar.google.com` and `calendar.proton.me` only (allowlisted in code, https, at most 3
+  redirects and only to those two hosts);
   plus nightstand's list on the `nightstand` host). Lookup requests carry only
   track, show, book, artist, or typed place names and a User-Agent naming the
   public repo.
@@ -1160,6 +1163,47 @@ pin whose board vanished from the state file reads as no pin and bumps `seq`. Wr
 frame, both required; the hub sets `hold_until` ten minutes after issue). They carry the
 `X-Snaphouse: 1` guard only, since they hold no personal data. Every refusal is a short
 sentence the page shows as written.
+
+## Boards data service
+
+The hub's `snaphouse-boards` service (`lib/snaphouse/boards.py`, `boarddata.py`, `icscal.py`, role
+`hub_boards`, hub only) keeps the owner's private calendar links and publishes `board-data.json`, the one
+file the frames read for board blocks (design: `docs/superpowers/specs/2026-11-30-frame-boards-design.md`,
+contract in `docs/cross-repo-features.md`, "Board data file"). It is a stdlib loopback HTTP service on
+`boards_port` (8785, `vars/all.yml`, shared by the unit and nginx) behind `location /api/boards/`, run by
+its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writable only
+`/var/lib/snaphouse/boards` and `/var/lib/snaphouse/public/boards`, `UMask=0077`, no capabilities).
+
+- **Secrets.** The links are in `/var/lib/snaphouse/boards/calendars.json`, mode 0600 in a 0700
+  directory, written atomically (the service tightens the directory on start). A link is never logged,
+  never in an error body, never returned by any route, and never in the repo or a test fixture (tests use
+  an invented link with a canary fragment and assert it appears nowhere). Event titles are never logged;
+  log lines carry calendar ids, counts, a fixed failure code and an HTTP status class.
+- **Origin rule.** Every route, reads included, and `/board-data.json` need `X-Snaphouse-Origin: home`
+  (nginx sets it from homebody's `$snaphouse_origin` map and always overwrites it; a missing header means
+  the tunnel and gets 403). A host with `hub_boards` must also have `homebody_bootstrap` and `web`
+  (`tests/python/test_boards_role.py`). Writes also need `X-Snaphouse: 1`. There is no per-frame key:
+  frames are on the LAN.
+- **Fetching.** `icscal.check_link` accepts only `https` links whose host is exactly `calendar.google.com`
+  or `calendar.proton.me` (port 443, no userinfo); a stored link is re-checked on every load. At most 3
+  redirects, each re-checked against the same two hosts; no cookies; User-Agent naming the public repo;
+  10 s total timeout; 2 MB body cap. Every 5 minutes per calendar, staggered by 20 s, with backoff
+  (60 s doubling to 300 s) after a failure; the last good parse is kept and the calendar is flagged `stale`
+  after 30 minutes without a good fetch. One calendar failing never delays another or blanks the document.
+- **Parser caps.** `icscal.parse_calendar` never raises: 2 MB, 5000 events, 200 occurrences per rule, a
+  total expansion budget, titles cleaned to one line of at most 120 characters. It reads only today and
+  tomorrow in the house zone (`/etc/localtime`). Unsupported rule parts leave the first instance only;
+  `RDATE` is ignored. Calendar colors come from `X-APPLE-CALENDAR-COLOR` or `COLOR`, with an owner
+  override (`color_source`). At most 6 calendars (`MAX_CALENDARS`, independent of
+  `boardspec.CALENDARS_MAX`, which bounds a board's calendar option).
+- **The document.** `boarddata.build_document` has one builder per block (`BUILDERS`); a failing builder
+  blanks only its own block. Indoor, garage and litter are copied (tile fields only, no cat names or
+  weights) from homebody's own `homebody.json`, read from disk and re-read when its mtime changes (polled
+  every 5 s); `printer` and `claude` are placeholders that keep whatever a later change puts there. The
+  file is written atomically with mode 0644 and left alone while the blocks are unchanged, apart from a
+  refreshed `generated_at` at most once a minute.
+- **Verify.** `board_data.sh` checks the unit is active and the file is fresh. It reads the file and does
+  not curl it, because a request from the hub itself reads as the tunnel and gets 403 by design.
 
 ## Tooling
 

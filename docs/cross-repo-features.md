@@ -699,6 +699,103 @@ an explicit `null` is a 400). The new schedule
 `gap_minutes`; treat missing keys as `[]` and 5. Inside a window the board is the screen; Show now
 (`show_board` in the "Art control file") overrides the schedule until its `hold_until`.
 
+**Board data file.** snaphouse produces, nightstand consumes (the page reads only the calendar
+rows below, through the settings API). The hub's `snaphouse-boards` service (`hub_boards` role)
+publishes `/var/lib/snaphouse/public/boards/board-data.json` (mode 0644, atomic: temp file in the
+same directory, fsync, rename) and nginx serves it at `location = /board-data.json`
+(`Cache-Control: no-cache`). It is the only thing a frame reads for board blocks (weather stays
+fetched by the frame, the time block is the frame's clock). The frame reads it every 30 s while a
+board is up, and not at all otherwise.
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-03-08T14:00:00Z",
+  "blocks": {
+    "calendar": {"as_of": "2026-03-08T13:58:00Z", "stale_after_s": 1800, "data": {
+      "calendars": [{"id": "cal-1", "kind": "google", "color": "#336699", "stale": false}],
+      "events": [{"calendar": "cal-1", "start": "2026-03-08T11:00:00-04:00",
+                  "end": "2026-03-08T12:00:00-04:00", "title": "Example meeting", "all_day": false}]}},
+    "indoor":  {"as_of": "2026-03-08T13:59:30Z", "stale_after_s": 600,
+                "data": {"temp_f": 74.3, "target_f": 72.0, "mode": "cool"}},
+    "garage":  {"as_of": "2026-03-08T13:59:30Z", "stale_after_s": 300, "data": {
+      "state": "closed", "since": "2026-03-08T13:00:00Z", "since_approximate": false,
+      "last_known_state": "closed", "position": 0, "link_up": true,
+      "last_seen": "2026-03-08T13:59:20Z", "obstruction": false, "lockout": false}},
+    "litter":  {"as_of": "2026-03-08T13:59:30Z", "stale_after_s": 900, "data": {
+      "signed_in": true, "online": true, "state": "ready", "state_text": "Ready",
+      "drawer_percent": 72, "drawer_full": false, "litter_percent": 91,
+      "last_visit": "2026-03-08T13:22:20Z"}},
+    "printer": {"as_of": null, "stale_after_s": 300, "data": null},
+    "claude":  {"as_of": null, "stale_after_s": 300, "data": null}
+  }
+}
+```
+
+- Every block key is always present, each `{"as_of", "stale_after_s", "data"}`. `data` is null when
+  the block's source is missing or unreadable, and that blanks that block alone. `as_of` is when the
+  source last produced the value (UTC with a Z, or null); a reader treats a block as stale when
+  `now - as_of > stale_after_s` or `as_of` is null with data present. Staleness is judged by the
+  frame; a stale block keeps its last value under a marker (design, gate U).
+- `printer` and `claude` are `{"as_of": null, "stale_after_s": 300, "data": null}` until later
+  changes fill them (the hub's Bambu reader and the Mac feed). The service keeps whatever it last
+  published there across a rebuild or restart. A reader treats unknown keys inside `data` as absent.
+- `generated_at` is rewritten at most once a minute when nothing else changed, so it proves the
+  service is alive but is not a change signal; compare `blocks` for that.
+- *Calendar.* `events` are the next events today and tomorrow in the house time zone (the hub's system
+  zone) that have not ended, sorted by start then title, at most 12, merged across calendars, with
+  times as ISO 8601 with offset (an all-day event starts at 00:00 and ends at 00:00 of the day after its
+  last day). `title` is one clean line of at most 120 characters (control characters removed, `(no
+  title)` when empty). `calendars` lists every linked calendar in id order with its effective `color`
+  (`#rrggbb` or null: the owner's override, else the calendar's own `X-APPLE-CALENDAR-COLOR` or RFC 7986
+  `COLOR`) and `stale` (true after 30 minutes without a good fetch; its last good events are still
+  listed). With no calendars linked the block is `{"calendars": [], "events": []}` with `as_of` null.
+  `as_of` is the newest good fetch. Recurrence is expanded for DAILY, WEEKLY, MONTHLY and YEARLY
+  (INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS, EXDATE, RECURRENCE-ID overrides);
+  other rule parts show the first instance only.
+- *Indoor, garage, litter.* Copied from `homebody.json` (the hub reads the file, never homebody's API)
+  and republished within about 5 s of a change to it, using only the tile fields shown. `indoor` is the
+  thermostat's `temperature_f`, `setpoint_f` and `mode`. `garage` is `door.state`, `since`,
+  `since_approximate`, `last_known_state` and `position`, `link.connected` as `link_up` and
+  `link.last_seen`, `obstruction` and `lockout`. `litter` is `signed_in`, the robot's `online`, `state`,
+  `state_text`, `drawer_percent`, `drawer_full` and `litter_percent`, and `last_visit` (the newest cat
+  visit); cat names, weights, settings and recent lists are never copied. A value of the wrong type
+  becomes null; `garage.data` is null when there is no door state.
+- *Origin rule.* `/board-data.json` and every `/api/boards/` route are for the home network only.
+  nginx sets `X-Snaphouse-Origin` from homebody's `$snaphouse_origin` map; `/board-data.json` answers 403
+  to anything but `home` (a missing header or the tunnel included), and there is no per-frame key. A
+  frame on the home Wi-Fi reads it like `homebody.json`.
+
+*Calendar settings API* (`/api/boards/calendars`, loopback service on `boards_port` 8785 behind nginx,
+`client_max_body_size 64k`). Every request, `GET` included, needs `X-Snaphouse-Origin: home`, else 403
+`{"error": "Calendars can only be used from the home Wi-Fi."}`; every `POST` also needs `X-Snaphouse: 1`
+(403 `{"error": "That request is not allowed."}`) and a JSON object body (400 `{"error": "The request
+body must be a JSON object."}`). Every reply is JSON; an error is `{"error": "<sentence>"}` shown as
+written, and the calendar list never contains a link.
+
+- `GET /api/boards/calendars` returns `[{"id", "kind": "google"|"proton", "added": "YYYY-MM-DD",
+  "color": "#rrggbb"|null, "color_source": "calendar"|"owner"|null, "ok": bool, "last_ok": iso|null}]`
+  in id order. `ok` is whether the latest fetch worked; `last_ok` is the last good one (UTC, Z).
+- `POST /api/boards/calendars/add` `{"link", "color"?}`. The link must be `https` on exactly
+  `calendar.google.com` or `calendar.proton.me` (port 443, no userinfo); the kind comes from the host and
+  the id is `cal-N` (N counts up and is never reused). The service fetches it once (at most 10 s) and
+  stores it only when the body is an iCalendar. At most 6 calendars. Reply: the full list.
+  Refusals: 400 "Only private calendar links from Google Calendar or Proton Calendar work."; 400 "The
+  color must look like #rrggbb."; 409 "Six calendars at most. Remove one first."; 409 "That calendar is
+  already added."; 422 "That link did not give a calendar. Check it and try again."; 502 one of "The
+  calendar service did not give the calendar.", "The calendar service took too long.", "The calendar
+  service could not be reached.", "The calendar is too large.", "The calendar link redirected somewhere it
+  should not." Nothing is stored on a refusal.
+- `POST /api/boards/calendars/remove` `{"id"}`. Reply: the full list. 404 "There is no such calendar."
+- `POST /api/boards/calendars/color` `{"id", "color": "#rrggbb"|null}` (the key must be present). The
+  owner's override; null falls back to the calendar's own color. Reply: the full list. 404 and 400 as above.
+- Other paths 404, other methods 405.
+
+*Secrets.* The links live only in `/var/lib/snaphouse/boards/calendars.json` (mode 0600, directory 0700,
+owned by the service user) and are never logged, returned, put in an error or copied into
+`board-data.json`. Event titles appear only in `board-data.json` and are never logged. Outbound: HTTPS to
+the two calendar hosts only, up to 3 redirects, each only to those hosts, no cookies, 2 MB cap.
+
 **snapserver API.** `http://house.local/jsonrpc` is proxied by nginx on the hub to
 snapserver's JSON-RPC (port 1780). Port 1780 itself stays reachable on the LAN for
 Snapweb. The nightstand frame no longer calls snapserver directly for playback data: since the
@@ -746,6 +843,11 @@ headers as `/now-playing.json`). All keys are always present, null when unknown:
   commands. Turning it on acts on the current occupancy at the next tick (subject to pacing and the
   override rule).
 - Timestamps are UTC ISO 8601 with a Z, whole seconds.
+
+*Read by boards.* The hub's boards service (the "Board data file" above) reads this file from disk,
+never homebody's API, to fill the `indoor`, `garage` and `litter` blocks of `board-data.json`. It
+re-reads when the file's mtime changes (polled every 5 s) and copies only the tile fields listed there.
+A field homebody adds is invisible to boards until the contract above names it.
 
 *Settings API.* homebody listens on `127.0.0.1:8783` (its `[api] port`). nginx proxies
 `location /api/homebody/` to it (`client_max_body_size 64k`). `POST /api/homebody/settings` takes a

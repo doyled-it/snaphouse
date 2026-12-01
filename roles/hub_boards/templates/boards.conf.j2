@@ -1,0 +1,35 @@
+# Managed by snaphouse (hub_boards role). Do not edit by hand.
+#
+# The boards service on the LAN, served by the server block the web role owns (this
+# drops into /etc/nginx/snaphouse.d). LAN only: there is no inbound access from the
+# internet (AGENTS.md), and the one Cloudflare tunnel must never reach either route.
+# $snaphouse_origin is the http-level map from homebody_bootstrap (home or tunnel; a
+# missing or odd value means tunnel), so a host with this role must also run
+# homebody_bootstrap (a test pins it).
+#
+#   /api/boards/        the calendar settings API, proxied to the loopback service.
+#                       X-Snaphouse-Origin is always set here, overwriting anything the
+#                       client sent; the service answers 403 to anything but "home".
+#                       The port is the one pinned in vars/all.yml (boards_port).
+#                       Adding a calendar fetches it once (at most 10 s), inside the
+#                       read timeout below.
+#   /board-data.json    the file the service publishes for the frames. Home origin only,
+#                       no per-frame key. Exact match, so it outranks the room-picker
+#                       `location /` prefix; the root is the service's own directory and
+#                       nginx appends the one-segment URI.
+location /api/boards/ {
+    proxy_pass http://127.0.0.1:{{ boards_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    proxy_read_timeout 30s;
+    client_max_body_size 64k;
+}
+
+location = /board-data.json {
+    if ($snaphouse_origin != home) {
+        return 403;
+    }
+    root /var/lib/snaphouse/public/boards;
+    default_type application/json;
+    add_header Cache-Control "no-cache";
+}
