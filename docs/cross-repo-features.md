@@ -773,7 +773,7 @@ board is up, and not at all otherwise.
   `{"claude": null}`; any other top-level key is a 400, so a later block is a deliberate contract change.
   `id` is `five_hour` or `weekly`; `label` is `5 hours` or `Week` to match the id; `percent` is percent
   used, a real number from 0 to 100 (not a boolean, NaN or Infinity); `resets_at` is ISO 8601 with an
-  offset (`Z` or `+hh:mm`); one or two limits, no duplicate ids. Every refusal is a fixed sentence and stores
+  offset (`Z` or `+hh:mm`) that falls between 2000 and 2100 in UTC; a repeated JSON key is refused; one or two limits, no duplicate ids. Every refusal is a fixed sentence and stores
   nothing: 400 bad body, 403 wrong or missing secret (same body for both) or not home origin, 404 feed not set
   up (no secret file), 405 wrong method, 408 body too slow (5 s), 411 no `Content-Length`, 413 over 4 KB, 429
   after 5 wrong secrets within a minute (until the minute ends). `200 {"ok": true}` when accepted.

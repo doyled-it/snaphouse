@@ -45,7 +45,7 @@ SECRET_LEN = 64
 BAD_BODY = "That feed body is not valid."
 LIMIT_LABELS = {"five_hour": "5 hours", "weekly": "Week"}
 
-_SECRET = re.compile(r"^[0-9a-f]{64}$")
+_SECRET = re.compile(r"[0-9a-f]{64}")
 _WHEN = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,6})?)?(Z|[+-]\d\d:\d\d)$")
 _STORE_WHEN = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
@@ -67,16 +67,34 @@ def _reject_constant(_name: str):
     raise ValueError("NaN and Infinity are not JSON")
 
 
+def _no_repeats(pairs):
+    """``object_pairs_hook``: a repeated key at any depth is refused, never last-wins."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("repeated key")
+        out[key] = value
+    return out
+
+
+#: A reset time outside this window (in UTC) is refused: it is not a real reset, and the
+#: extremes of datetime overflow when converted between offsets.
+WHEN_MIN = datetime(2000, 1, 1, tzinfo=timezone.utc)
+WHEN_MAX = datetime(2101, 1, 1, tzinfo=timezone.utc)
+
+
 def parse_when(value) -> datetime:
-    """An ISO 8601 time with an explicit offset, as an aware datetime."""
+    """An ISO 8601 time with an explicit offset, as an aware datetime within 2000 to 2100 UTC."""
     if not isinstance(value, str) or len(value) > 40 or not _WHEN.match(value):
         raise _bad()
     try:
         when = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
-    except ValueError:
+        if when.tzinfo is None:
+            raise _bad()
+        if not WHEN_MIN <= when.astimezone(timezone.utc) < WHEN_MAX:
+            raise _bad()
+    except (ValueError, OverflowError):
         raise _bad() from None
-    if when.tzinfo is None:
-        raise _bad()
     return when
 
 
@@ -106,7 +124,7 @@ def validate_limits(limits) -> List[dict]:
 def parse_body(raw: bytes) -> Optional[List[dict]]:
     """The limits a body carries, or None for ``{"claude": null}`` (clear). Raises FeedError(400)."""
     try:
-        doc = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+        doc = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant, object_pairs_hook=_no_repeats)
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise _bad() from None
     if not isinstance(doc, dict) or set(doc) != {"claude"}:
@@ -161,7 +179,7 @@ def read_secret(state_dir: Path) -> Optional[str]:
         text = raw.decode("ascii")
     except UnicodeDecodeError:
         return None
-    return text if _SECRET.match(text) else None
+    return text if _SECRET.fullmatch(text) else None
 
 
 def secret_matches(secret: str, provided) -> bool:
@@ -231,8 +249,22 @@ def save_store(state_dir: Path, received: datetime, limits: Optional[List[dict]]
 def load_store(state_dir: Path) -> Optional[Record]:
     """The last accepted document, or None when the file is missing or bad."""
     try:
-        with open(Path(state_dir) / STORE_NAME, "rb") as handle:
-            doc = json.loads(handle.read(MAX_BODY_BYTES * 2).decode("utf-8"), parse_constant=_reject_constant)
+        # Like read_secret: a root command must not follow a link or block on a FIFO.
+        fd = os.open(Path(state_dir) / STORE_NAME, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, MAX_BODY_BYTES * 2 + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_BODY_BYTES * 2:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant, object_pairs_hook=_no_repeats)
         if not isinstance(doc, dict) or doc.get("version") != 1:
             return None
         stamp = doc.get("as_of")

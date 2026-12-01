@@ -280,3 +280,70 @@ def test_a_loose_directory_is_refused_by_setup(tmp_path):
     state = make_state(tmp_path, secret=None, dir_mode=0o755)
     code, text = run(["setup"], state)
     assert code != 0 and not (state / claudefeed.SECRET_NAME).exists()
+
+
+# --------------------------------------------------------------------------- #
+# review fixes (round 1)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("when", [
+    "9999-12-31T23:59:00-23:59", "0001-01-01T00:00:00+01:00", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z",
+    "1999-12-31T23:59:59Z", "2101-01-01T00:00:00Z", "2100-12-31T23:59:59-01:00",
+])
+def test_resets_at_outside_2000_to_2100_utc_is_a_400(when):
+    with pytest.raises(claudefeed.FeedError) as err:
+        claudefeed.parse_body(body(limit(resets_at=when)))
+    assert err.value.status == 400 and err.value.message == claudefeed.BAD_BODY
+
+
+@pytest.mark.parametrize("when", ["2000-01-01T00:00:00Z", "2100-12-31T23:59:59Z", "2000-01-01T05:00:00+05:00"])
+def test_resets_at_inside_the_window_is_accepted(when):
+    assert claudefeed.parse_body(body(limit(resets_at=when)))
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"claude": {"limits": []}, "claude": null}',
+    b'{"claude": null, "claude": null}',
+    b'{"claude": {"limits": [{"id": "five_hour", "id": "weekly", "label": "5 hours", "percent": 1, "resets_at": "2026-03-08T18:30:00Z"}]}}',
+    b'{"claude": {"limits": [{"id": "five_hour", "label": "5 hours", "percent": 1, "percent": 2, "resets_at": "2026-03-08T18:30:00Z"}]}}',
+    b'{"claude": {"limits": [], "limits": []}}',
+])
+def test_repeated_json_keys_are_a_400(raw):
+    with pytest.raises(claudefeed.FeedError) as err:
+        claudefeed.parse_body(raw)
+    assert err.value.status == 400
+
+
+def test_a_trailing_newline_in_the_secret_file_is_not_set_up(tmp_path):
+    state = make_state(tmp_path, secret=CANARY + "\n")
+    assert claudefeed.read_secret(state) is None
+
+
+def test_setup_and_rotate_never_write_a_newline(tmp_path):
+    state = make_state(tmp_path, secret=None)
+    run(["setup"], state)
+    assert "\n" not in (state / claudefeed.SECRET_NAME).read_text()
+    run(["rotate"], state)
+    assert "\n" not in (state / claudefeed.SECRET_NAME).read_text()
+    assert claudefeed.read_secret(state) is not None
+
+
+def test_load_store_does_not_follow_a_symlink(tmp_path):
+    state = make_state(tmp_path, secret=None)
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps({"version": 1, "as_of": "2026-03-08T14:00:00Z", "limits": None}))
+    (state / claudefeed.STORE_NAME).symlink_to(real)
+    assert claudefeed.load_store(state) is None
+
+
+def test_load_store_does_not_hang_on_a_fifo(tmp_path):
+    state = make_state(tmp_path, secret=None)
+    os.mkfifo(state / claudefeed.STORE_NAME)
+    assert claudefeed.load_store(state) is None
+
+
+def test_load_store_reads_a_regular_file_and_is_bounded(tmp_path):
+    state = make_state(tmp_path, secret=None)
+    (state / claudefeed.STORE_NAME).write_text(" " * (claudefeed.MAX_BODY_BYTES * 3) + "{}")
+    assert claudefeed.load_store(state) is None

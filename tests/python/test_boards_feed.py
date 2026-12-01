@@ -316,10 +316,11 @@ def test_logs_carry_no_secret_no_values_and_no_times(make, caplog):
     post(app, limits(), {"X-Snaphouse-Feed": "bad" + CANARY[3:]})
     post(app, b"junk")
     svc.tick()
-    text = caplog.text + (make.public / "board-data.json").read_text() * 0
-    assert "feed post accepted" in text
+    assert "feed post accepted" in caplog.text
     for forbidden in (CANARY, CANARY[3:], "73", "18:31", "2026-03-12"):
         assert forbidden not in caplog.text
+    assert CANARY not in (make.public / "board-data.json").read_text()
+    assert CANARY not in (make.state / claudefeed.STORE_NAME).read_text()
 
 
 # --------------------------------------------------------------------------- #
@@ -400,3 +401,58 @@ def test_a_stalled_body_hits_the_read_deadline(server, monkeypatch):
 def test_the_tunnel_gets_403_over_http_without_a_body_read(server):
     req = request(b"{}").replace(b"X-Snaphouse-Origin: home", b"X-Snaphouse-Origin: tunnel")
     assert server.raw(req)[0] == 403
+
+
+# --------------------------------------------------------------------------- #
+# review fixes (round 1)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("when", ["9999-12-31T23:59:00-23:59", "0001-01-01T00:00:00+01:00"])
+def test_an_extreme_reset_is_a_400_and_never_freezes_the_document(make, when):
+    set_secret(make)
+    svc = make.build()
+    app = boards.BoardsApp(svc)
+    status, payload = post(app, limits(resets=when))
+    assert status == 400 and payload == {"error": claudefeed.BAD_BODY}
+    assert not (make.state / claudefeed.STORE_NAME).exists()
+    svc.tick()
+    assert claude(make)["data"] is None
+
+
+def test_a_bad_stored_reset_reads_as_null_and_a_tick_never_raises(make):
+    make.state.mkdir(mode=0o700, exist_ok=True)
+    bad = {"version": 1, "as_of": "2026-03-08T14:00:00Z", "limits": [
+        {"id": "five_hour", "label": "5 hours", "percent": 1, "resets_at": "9999-12-31T23:59:00-23:59"}]}
+    (make.state / claudefeed.STORE_NAME).write_text(json.dumps(bad))
+    svc = make.build()
+    svc.tick()
+    assert claude(make) == {"as_of": None, "stale_after_s": 600, "data": None}
+
+
+def test_a_failing_claude_block_blanks_only_itself(make, monkeypatch):
+    set_secret(make)
+    svc = make.build()
+    post(boards.BoardsApp(svc), limits())
+    monkeypatch.setattr(claudefeed, "shown", lambda limits: (_ for _ in ()).throw(OverflowError("boom")))
+    svc.tick()  # must not raise
+    blocks = doc(make)["blocks"]
+    assert blocks["claude"]["data"] is None
+    assert "calendar" in blocks and blocks["indoor"]["stale_after_s"] == 600
+
+
+def test_headerless_posts_are_the_same_403_and_never_count_toward_the_lockout(make):
+    set_secret(make)
+    app = boards.BoardsApp(make.build())
+    no_header = {"X-Snaphouse-Origin": "home"}
+    wrong = post(app, limits(), {"X-Snaphouse-Feed": "0" * 64})
+    for hdr in (no_header, {**no_header, "X-Snaphouse-Feed": ""}):
+        for _ in range(10):
+            assert app.handle("POST", "/api/boards/feed", hdr, json.dumps(limits()).encode()) == wrong
+    assert post(app, limits())[0] == 200
+
+
+def test_a_non_ascii_digit_content_length_is_a_400(server):
+    req = request(b"{}", length="\u00b2").replace("\u00b2".encode(), b"\xb2")
+    status, _ = server.raw(req)
+    assert status == 400

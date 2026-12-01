@@ -1281,7 +1281,7 @@ service; contract in `docs/cross-repo-features.md`, "Board data file", *Claude*)
   file is written with `write_private` (mode 0600 from the first byte, `fchown` on the open descriptor, never by path).
 - **Limits.** Home origin only (403 for the tunnel or a missing header, before the secret is looked at). After 5 wrong
   secrets within a minute the endpoint answers 429 for the rest of that minute, even to the right secret (one global
-  counter; the cost is that a LAN client can hold the feed off a minute at a time). The body is at most 4 KB,
+  counter; the cost is that a LAN client can hold the feed off a minute at a time). A request with no secret header gets the same 403 but is never counted, so a web page cannot lock the Mac out. A reset time outside 2000 to 2100 (UTC) is a 400, and a repeated JSON key is a 400. The body is at most 4 KB,
   `Content-Length` is required, and the whole body must arrive within 5 s. nginx has its own 4k cap on the exact
   `/api/boards/feed` location.
 - **Stored.** Only the last accepted document, in `claude.json` (0600, atomic), so a restart keeps it. Logs carry counts and

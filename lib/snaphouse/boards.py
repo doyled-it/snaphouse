@@ -435,6 +435,11 @@ class BoardsService:
         secret = claudefeed.read_secret(self._state_dir)
         if secret is None:
             raise ApiError(404, "The feed is not set up.")
+        # A request with no secret header is refused alike but never counted: any web page
+        # can make a browser send one, and it must not be able to lock the Mac out.
+        if not provided:
+            _log.warning("feed post refused status=403")
+            raise ApiError(403, "That request is not allowed.")
         with self._feed_lock:
             if self._feed_rate.blocked():
                 _log.warning("feed post refused status=429")
@@ -470,7 +475,11 @@ class BoardsService:
         record = self._claude
         if record is None:
             return None
-        data = claudefeed.shown(record.limits)
+        try:
+            data = claudefeed.shown(record.limits)
+        except Exception as exc:  # noqa: BLE001 - blanks the claude block only
+            _log.error("claude block error=%s", type(exc).__name__)
+            return (None, None)
         pub = self._claude_pub
         if pub is None or data != pub[1] or (record.received - pub[0]).total_seconds() >= claudefeed.AS_OF_STEP_S:
             self._claude_pub = pub = (record.received, data)
@@ -641,10 +650,14 @@ def _read_feed_body(handler: BaseHTTPRequestHandler) -> Tuple[Optional[bytes], O
     if raw is None:
         handler.close_connection = True
         return None, (411, {"error": "A Content-Length is required."})
-    if not raw.isdigit() or len(raw) > 9:
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 9:
         handler.close_connection = True
         return None, (400, {"error": claudefeed.BAD_BODY})
-    length = int(raw)
+    try:
+        length = int(raw)
+    except ValueError:
+        handler.close_connection = True
+        return None, (400, {"error": claudefeed.BAD_BODY})
     if length > claudefeed.MAX_BODY_BYTES:
         handler.close_connection = True
         return None, (413, {"error": "That request is too large."})

@@ -390,6 +390,7 @@ def test_feed_location_is_exact_home_origin_and_capped_at_4k():
     assert f"proxy_pass http://127.0.0.1:{PORT};" in block
     assert "proxy_set_header X-Snaphouse-Origin $snaphouse_origin;" in block
     assert "client_max_body_size 4k;" in block
+    assert "proxy_read_timeout 10s;" in block
     # The secret header is the service's to check: nginx neither logs nor rewrites it.
     assert "X-Snaphouse-Feed" not in _code(_render(NGINX_TEMPLATE))
     assert "access_log" not in block
