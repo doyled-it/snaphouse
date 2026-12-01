@@ -176,7 +176,7 @@ def test_board_data_is_home_only_no_cache_and_served_from_the_boards_dir():
 
 def test_no_other_location_serves_board_data_or_the_state_directory():
     conf = _code(_render(NGINX_TEMPLATE))
-    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 3
+    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 4
     assert STATE_DIR not in conf and "calendars.json" not in conf
 
 
@@ -378,3 +378,42 @@ def test_root_never_touches_the_printer_files_in_the_service_owned_directory():
     text = (ROLE / "tasks/main.yml").read_text()
     for name in ("printer.json", "printer-cert.sha256", "printer-state.json"):
         assert name not in _code(text)
+
+
+# --------------------------------------------------------------------------- #
+# the Claude usage feed (H3b)
+# --------------------------------------------------------------------------- #
+
+
+def test_feed_location_is_exact_home_origin_and_capped_at_4k():
+    block = _block(_render(NGINX_TEMPLATE), "location = /api/boards/feed {")
+    assert f"proxy_pass http://127.0.0.1:{PORT};" in block
+    assert "proxy_set_header X-Snaphouse-Origin $snaphouse_origin;" in block
+    assert "client_max_body_size 4k;" in block
+    # The secret header is the service's to check: nginx neither logs nor rewrites it.
+    assert "X-Snaphouse-Feed" not in _code(_render(NGINX_TEMPLATE))
+    assert "access_log" not in block
+
+
+def test_role_restarts_the_service_when_the_feed_module_changes():
+    loops = [t.get("loop") for t in _find("copy") if ".sha1" in str(_module(t)[1].get("dest", ""))]
+    assert "claudefeed.py" in [i for loop in loops if loop for i in loop]
+
+
+def test_the_role_never_creates_or_names_the_feed_secret():
+    text = (REPO / "roles" / "hub_boards" / "tasks" / "main.yml").read_text()
+    assert "feed-secret" not in _code(text)
+
+
+def test_feed_is_documented_without_a_show_command():
+    agents = (REPO / "AGENTS.md").read_text()
+    section = agents.split("## Boards feed")[1].split("## Printer reader")[0]
+    assert "There is no `show`" in section
+    contract = (REPO / "docs" / "cross-repo-features.md").read_text()
+    assert "X-Snaphouse-Feed" in contract and "/api/boards/feed/status" in contract
+    assert chr(0x2014) not in section
+
+
+def test_the_cli_wires_feed():
+    text = (REPO / "bin" / "snaphouse").read_text()
+    assert "printer | feed) return 0" in text

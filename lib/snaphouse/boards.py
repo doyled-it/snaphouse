@@ -27,7 +27,9 @@ import json
 import logging
 import os
 import re
+import socket
 import sys
+import time
 import tempfile
 import threading
 import urllib.parse
@@ -39,11 +41,16 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from snaphouse import bambu, boarddata, boardspec, icscal
+from snaphouse import bambu, boarddata, boardspec, claudefeed, icscal
 
 DEFAULT_PORT = 8785
 GUARD_HEADER = "X-Snaphouse"
 ORIGIN_HEADER = "X-Snaphouse-Origin"
+FEED_HEADER = "X-Snaphouse-Feed"
+FEED_PATH = "/api/boards/feed"
+FEED_STATUS_PATH = "/api/boards/feed/status"
+#: The whole body of a feed post must arrive within this many seconds.
+FEED_READ_DEADLINE_S = 5.0
 #: One cap for the service and for a board's calendar option (boardspec).
 MAX_CALENDARS = boardspec.CALENDARS_MAX
 FETCH_EVERY_S = 300
@@ -135,6 +142,7 @@ class BoardsService:
         tz: Optional[tzinfo] = None,
         pool=None,
         reader_factory: Optional[Callable[[Path], object]] = None,
+        feed_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._state_dir = Path(state_dir)
         self._store_path = self._state_dir / "calendars.json"
@@ -158,7 +166,11 @@ class BoardsService:
         self._printer_stamp: Optional[tuple] = None
         self._retiring = None  # a stopped reader whose thread is still winding down
         self._printer_pub: Optional[tuple] = None
+        self._feed_rate = claudefeed.RateLimit(feed_clock)
+        self._feed_lock = threading.Lock()
+        self._claude_pub: Optional[tuple] = None
         self._ensure_state_dir()
+        self._claude: Optional[claudefeed.Record] = claudefeed.load_store(self._state_dir)
         self._load()
 
     # ------------------------------------------------------------------ #
@@ -414,6 +426,56 @@ class BoardsService:
             self._printer_pub = pub = (as_of, data)
         return pub
 
+    # ------------------------------------------------------------------ #
+    # Claude usage feed
+    # ------------------------------------------------------------------ #
+
+    def feed_post(self, provided, raw: bytes) -> dict:
+        """One authenticated post from the Mac. Errors are fixed sentences; nothing is logged but counts."""
+        secret = claudefeed.read_secret(self._state_dir)
+        if secret is None:
+            raise ApiError(404, "The feed is not set up.")
+        with self._feed_lock:
+            if self._feed_rate.blocked():
+                _log.warning("feed post refused status=429")
+                raise ApiError(429, "Too many wrong tries. Try again in a minute.")
+            if not claudefeed.secret_matches(secret, provided):
+                self._feed_rate.wrong()
+                _log.warning("feed post refused status=403")
+                raise ApiError(403, "That request is not allowed.")
+        try:
+            limits = claudefeed.parse_body(raw)
+        except claudefeed.FeedError as exc:
+            _log.info("feed post refused status=%d", exc.status)
+            raise ApiError(exc.status, exc.message) from None
+        received = self._now()
+        with self._lock:
+            try:
+                claudefeed.save_store(self._state_dir, received, limits)
+            except OSError:
+                _log.error("could not save the feed document")
+                raise ApiError(500, "Could not save the feed. Try again.") from None
+            self._claude = claudefeed.Record(received, limits)
+        _log.info("feed post accepted limits=%d", len(limits or []))
+        return {"ok": True}
+
+    def feed_status(self) -> dict:
+        """For the settings page: no secret and no values."""
+        record = self._claude
+        age = None if record is None else max(int((self._now() - record.received).total_seconds()), 0)
+        return {"configured": claudefeed.read_secret(self._state_dir) is not None, "last_post_age_s": age}
+
+    def _claude_input(self) -> Optional[tuple]:
+        """What the claude block shows: republished when a shown value changes, as_of at most each minute."""
+        record = self._claude
+        if record is None:
+            return None
+        data = claudefeed.shown(record.limits)
+        pub = self._claude_pub
+        if pub is None or data != pub[1] or (record.received - pub[0]).total_seconds() >= claudefeed.AS_OF_STEP_S:
+            self._claude_pub = pub = (record.received, data)
+        return pub
+
     def _refresh(self, cid: str, link: str) -> None:
         parsed: Optional[icscal.ParsedCalendar] = None
         try:
@@ -467,7 +529,8 @@ class BoardsService:
             ]
         doc = boarddata.build_document(
             boarddata.Context(now=now, homebody=self._homebody, calendars=views,
-                              previous=self._previous, tz=self._tz, printer=self._printer_input())
+                              previous=self._previous, tz=self._tz, printer=self._printer_input(),
+                              claude=self._claude_input())
         )
         self._previous = doc
         self._writer.publish(doc)
@@ -492,6 +555,14 @@ class BoardsApp:
         if (headers.get(ORIGIN_HEADER) or "").strip() != "home":
             return 403, {"error": _HOME_ONLY}
         path = path.split("?", 1)[0]
+        if path == FEED_PATH:
+            if method != "POST":
+                return 405, {"error": "That method is not allowed here."}
+            return self._run(lambda _d: self.service.feed_post(headers.get(FEED_HEADER), body or b""), None)
+        if path == FEED_STATUS_PATH:
+            if method != "GET":
+                return 405, {"error": "That method is not allowed here."}
+            return self._run(lambda _d: self.service.feed_status(), None)
         reads = {"/api/boards/calendars": self._list}
         writes = {
             "/api/boards/calendars/add": self._add,
@@ -561,12 +632,60 @@ def _read_body(handler: BaseHTTPRequestHandler) -> Optional[bytes]:
     return data if len(data) <= MAX_BODY_BYTES else None
 
 
+def _read_feed_body(handler: BaseHTTPRequestHandler) -> Tuple[Optional[bytes], Optional[Tuple[int, dict]]]:
+    """A feed body: Content-Length required, 4 KB at most, all of it within the deadline.
+
+    Returns (body, None) or (None, (status, payload)). An unread body closes the connection.
+    """
+    raw = handler.headers.get("Content-Length")
+    if raw is None:
+        handler.close_connection = True
+        return None, (411, {"error": "A Content-Length is required."})
+    if not raw.isdigit() or len(raw) > 9:
+        handler.close_connection = True
+        return None, (400, {"error": claudefeed.BAD_BODY})
+    length = int(raw)
+    if length > claudefeed.MAX_BODY_BYTES:
+        handler.close_connection = True
+        return None, (413, {"error": "That request is too large."})
+    deadline = time.monotonic() + FEED_READ_DEADLINE_S
+    data = b""
+    try:
+        while len(data) < length:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout()
+            handler.connection.settimeout(left)
+            chunk = handler.rfile.read1(min(length - len(data), 1024)) if hasattr(handler.rfile, "read1") \
+                else handler.rfile.read(min(length - len(data), 1024))
+            if not chunk:
+                handler.close_connection = True
+                return None, (400, {"error": claudefeed.BAD_BODY})
+            data += chunk
+    except (socket.timeout, TimeoutError, OSError):
+        handler.close_connection = True
+        return None, (408, {"error": "The request took too long."})
+    return data, None
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "snaphouse-boards"
+    #: Idle clients cannot hold a thread for ever.
+    timeout = 30
 
     def _respond(self) -> None:
-        body = _read_body(self)
-        if body is None:
+        early: Optional[Tuple[int, dict]] = None
+        if self.path.split("?", 1)[0] == FEED_PATH and self.command == "POST":
+            if (self.headers.get(ORIGIN_HEADER) or "").strip() != "home":
+                self.close_connection = True
+                early, body = (403, {"error": _HOME_ONLY}), None
+            else:
+                body, early = _read_feed_body(self)
+        else:
+            body = _read_body(self)
+        if early is not None:
+            status, payload = early
+        elif body is None:
             status, payload = 400, {"error": "That request is too large."}
         else:
             status, payload = self.server.app.handle(self.command, self.path, self.headers, body)  # type: ignore[attr-defined]

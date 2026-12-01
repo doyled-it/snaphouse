@@ -734,7 +734,9 @@ board is up, and not at all otherwise.
       "drawer_percent": 72, "drawer_full": false, "litter_percent": 91,
       "last_visit": "2026-03-08T13:22:20Z"}},
     "printer": {"as_of": null, "stale_after_s": 300, "data": null},
-    "claude":  {"as_of": null, "stale_after_s": 300, "data": null}
+    "claude":  {"as_of": "2026-03-08T13:58:30Z", "stale_after_s": 600, "data": {"limits": [
+      {"id": "five_hour", "label": "5 hours", "percent": 43, "resets_at": "2026-03-08T18:30:00Z"},
+      {"id": "weekly", "label": "Week", "percent": 7, "resets_at": "2026-03-12T14:00:00Z"}]}}
   }
 }
 ```
@@ -744,10 +746,9 @@ board is up, and not at all otherwise.
   source last produced the value (UTC with a Z, or null); a reader treats a block as stale when
   `now - as_of > stale_after_s` or `as_of` is null with data present. Staleness is judged by the
   frame; a stale block keeps its last value under a marker (design, gate U).
-- `claude` is `{"as_of": null, "stale_after_s": 300, "data": null}` until a later change fills it (the
-  Mac feed); `printer` is filled by the hub's Bambu reader (below) and is that placeholder while no printer
-  is set up. The service keeps whatever it last
-  published there across a rebuild or restart. A reader treats unknown keys inside `data` as absent.
+- `claude` is filled by the Mac feed (below) and is `{"as_of": null, "stale_after_s": 600, "data": null}`
+  until the first post; `printer` is filled by the hub's Bambu reader (below) and is `{"as_of": null,
+  "stale_after_s": 300, "data": null}` while no printer is set up. A reader treats unknown keys inside `data` as absent.
 - `generated_at` is rewritten at most once a minute when nothing else changed, so it proves the
   service is alive but is not a change signal; compare `blocks` for that.
 - *Calendar.* `events` are the next events today and tomorrow in the house time zone (the hub's system
@@ -766,6 +767,26 @@ board is up, and not at all otherwise.
   COUNT, even when the rule would not pick it. A calendar id a board names that is not linked (ids are never
   reused, so a removed one can linger) is ignored by readers. At most 6 calendars, and a board's calendar
   option holds at most 6 ids (`calendars_max` in the boardspec table).
+- *Claude (the Mac feed).* A Mac job posts `POST /api/boards/feed` (through nginx on the hub, home Wi-Fi
+  only) every couple of minutes. Headers: `X-Snaphouse-Feed: <secret>` and `Content-Length` (required).
+  Body, at most 4 KB, exactly `{"claude": {"limits": [{"id", "label", "percent", "resets_at"}, ...]}}` or
+  `{"claude": null}`; any other top-level key is a 400, so a later block is a deliberate contract change.
+  `id` is `five_hour` or `weekly`; `label` is `5 hours` or `Week` to match the id; `percent` is percent
+  used, a real number from 0 to 100 (not a boolean, NaN or Infinity); `resets_at` is ISO 8601 with an
+  offset (`Z` or `+hh:mm`); one or two limits, no duplicate ids. Every refusal is a fixed sentence and stores
+  nothing: 400 bad body, 403 wrong or missing secret (same body for both) or not home origin, 404 feed not set
+  up (no secret file), 405 wrong method, 408 body too slow (5 s), 411 no `Content-Length`, 413 over 4 KB, 429
+  after 5 wrong secrets within a minute (until the minute ends). `200 {"ok": true}` when accepted.
+  `{"claude": null}` clears the block: `data` is null and `as_of` is the post time.
+  The block is `{"as_of": <post time>, "stale_after_s": 600, "data": {"limits": [...]}}` with `percent`
+  rounded to a whole number and `resets_at` cut to the minute in UTC (`...T18:30:00Z`). The file is rewritten
+  only when a shown value changes; an identical post moves `as_of` on at most once a minute, so a steady feed
+  stays fresh without rewriting the file on every post. The last accepted document is kept (private file), so
+  a hub restart keeps it with its old `as_of`, and it goes stale by age. A reader judges staleness from `as_of`.
+  `GET /api/boards/feed/status` (home origin only, no secret header) answers `{"configured": bool,
+  "last_post_age_s": int|null}`, the age of the last accepted post including a clear; no secret, no values.
+  The secret is made by `snaphouse feed setup` on the hub and replaced by `snaphouse feed rotate`; it is
+  printed once to a terminal for the Mac install.
 - *Indoor, garage, litter.* Copied from `homebody.json` (the hub reads the file, never homebody's API)
   and republished within about 5 s of a change to it, using only the tile fields shown. `indoor` is the
   thermostat's `temperature_f`, `setpoint_f` and `mode`. `garage` is `door.state`, `since`,
