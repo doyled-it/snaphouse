@@ -1039,6 +1039,18 @@ def test_restart_during_pause_learns_bluetooth_source_and_control():
     assert track["controllable"] is True
 
 
+def test_restart_with_paused_airplay_track_is_not_claimed_by_idle_phone():
+    tracker = Tracker("House", [], hold_s=600)
+    house = props(title="Mac Song", artist="Mac Artist", status="stopped", position=None)
+    house["canControl"] = False
+    phone = _bt_props(title="Phone Song", artist="Phone Artist", status="paused", position=5.0)
+    tracker.on_server(_server_with_bt_props(house, phone), dt(0))
+    track = tracker.now_playing_doc(dt(1))["track"]
+    assert track["title"] == "Mac Song"
+    assert track["source"] != "bluetooth"
+    assert track["controllable"] is False
+
+
 def test_restart_with_airplay_idle_and_no_player_keeps_source_unknown():
     tracker = Tracker("House", [], hold_s=600)
     house = props(status="stopped", position=None)
