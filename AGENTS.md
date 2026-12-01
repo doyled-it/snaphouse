@@ -390,6 +390,11 @@ unreachable, or the robot offline) shows a grey "Offline", "Last seen N min ago"
 out shows "Not signed in" with one line, "Sign in under Settings", and a link to Settings. Sleep mode is read-only
 when `sleep.toggle_ok` is false (the schedule differs by day; the window reads "varies by day").
 
+Times: an offline robot reads "Offline since <time>" from the robot's own `litter.robot.last_seen` (just "Offline"
+when it is null); the hub link's `link.last_seen` only feeds the "Last seen N min ago" line when the link is down.
+Last clean, each cat's last visit, Recent and the home chip use `eventTime` in `litter-model.js`: `HH:MM` today,
+"Yesterday HH:MM", then "Thu 26 Nov, 00:08", in the viewer's local time.
+
 Commands: Clean now and Empty drawer reset ask once more inline ("Start a clean cycle? Start / Cancel", "Reset the
 drawer gauge? Reset / Cancel"), then `POST /api/homebody/litter/command` exactly once, never retried; the page then
 reads the document every 2 s for up to 25 s or until the robot's part of it changes. The six robot settings send on
