@@ -15,7 +15,8 @@ const control = (pin = null, extra = {}) => ({
   frames: { office: { pin, schedule: [], gap: 5 } },
   ...extra,
 });
-const base = (over = {}) => ({ control: control(), frame: "office", frameLabel: "Office", offline: false, selected: null, ...over });
+const NOW = Date.parse("2026-12-01T16:00:00Z");
+const base = (over = {}) => ({ control: control(), frame: "office", frameLabel: "Office", offline: false, selected: null, now: NOW, ...over });
 
 test("a selection that is no longer a board reads as none", () => {
   assert.equal(selectedBoard("desk", BOARDS), "desk");
@@ -35,7 +36,7 @@ test("every board is a row, none selected or pinned to start with", () => {
 test("nothing selected: Pin and Show now are off, Unpin is off with no pin", () => {
   const v = boardsView(base());
   assert.deepEqual([v.pin.enabled, v.showNow.enabled, v.unpin.enabled], [false, false, false]);
-  assert.equal(v.line, "Tap a board, then Pin or Show now.");
+  assert.equal(v.line, "Tap a board for Office, then Pin or Show now.");
 });
 
 test("a selected board turns on Pin and Show now but never Unpin", () => {
@@ -43,7 +44,7 @@ test("a selected board turns on Pin and Show now but never Unpin", () => {
   assert.deepEqual([v.pin.enabled, v.showNow.enabled, v.unpin.enabled], [true, true, false]);
   assert.equal(v.rows[1].selected, true);
   assert.equal(v.rows[1].line, "Chosen");
-  assert.equal(v.line, "Quick glance is chosen. Pin it or show it now.");
+  assert.equal(v.line, "Quick glance is chosen. Pin it to Office or show it there now.");
 });
 
 test("a pinned board is marked, turns Unpin on, and says so", () => {
@@ -51,7 +52,7 @@ test("a pinned board is marked, turns Unpin on, and says so", () => {
   assert.equal(v.rows[0].pinned, true);
   assert.equal(v.rows[0].line, "Pinned on Office");
   assert.equal(v.unpin.enabled, true);
-  assert.equal(v.line, "Pinned: Desk day. The frame keeps it until you unpin.");
+  assert.equal(v.line, "Pinned: Desk day until you unpin.");
 });
 
 test("choosing the board that is already pinned leaves Pin off, another board turns it on", () => {
@@ -61,10 +62,12 @@ test("choosing the board that is already pinned leaves Pin off, another board tu
   assert.equal(boardsView(base({ control: pinned, selected: "meet" })).pin.enabled, true);
 });
 
-test("a picture pin is not a board pin", () => {
-  const v = boardsView(base({ control: control({ what: "art", id: "x" }), selected: "desk" }));
-  assert.equal(v.unpin.enabled, false);
+test("a picture pin is not a board pin, but Unpin works on it and Pin says it replaces it", () => {
+  const v = boardsView(base({ control: control({ what: "art", piece: "x" }), selected: "desk" }));
+  assert.equal(v.unpin.enabled, true);
   assert.ok(v.rows.every((r) => !r.pinned));
+  assert.equal(v.line, "Desk day is chosen. Pinning it to Office replaces what is pinned there.");
+  assert.equal(boardsView(base({ control: control({ what: "art", piece: "x" }) })).line, "Pinned: this picture until you unpin.");
 });
 
 test("the section is hidden when the hub has no frame control, no boards key, an unknown frame or the frame is offline", () => {
@@ -94,7 +97,7 @@ test("the Show now line names the frame, the 25 seconds and the hold end time", 
 
 test("no copy says hub, seq, API or homebody, and none has an em dash", () => {
   const lines = [boardsView(base()).line, boardsView(base({ selected: "desk" })).line, panelSentLine("Office", null, null)];
-  for (const l of lines) assert.doesNotMatch(l, /hub|seq|api|homebody|—/i);
+  for (const l of lines) assert.doesNotMatch(l, /hub|seq|api|homebody|\u2014/i);
 });
 
 import { boardsRouteVisible } from "../../roles/room_picker/files/site/panel-boards-model.js";
@@ -132,6 +135,44 @@ test("Show now: a change that is not a board (Next, Back) does not change the li
 
 test("choosing the pinned board keeps the pinned line, choosing another says it is chosen", () => {
   const pinned = control({ what: "board", board: "desk" });
-  assert.equal(boardsView(base({ control: pinned, selected: "desk" })).line, "Pinned: Desk day. The frame keeps it until you unpin.");
-  assert.equal(boardsView(base({ control: pinned, selected: "meet" })).line, "Meetings is chosen. Pin it or show it now.");
+  assert.equal(boardsView(base({ control: pinned, selected: "desk" })).line, "Pinned: Desk day until you unpin.");
+  assert.equal(boardsView(base({ control: pinned, selected: "meet" })).line, "Meetings is chosen. Pinning it to Office replaces what is pinned there.");
+});
+
+// ---- fix round: timed and expired pins, frame names, any live pin ----
+
+import { clock12FromIso } from "../../roles/room_picker/files/site/rooms-model.js";
+
+const UNTIL = "2026-12-01T09:50:00-08:00";
+const FUTURE = Date.parse("2026-12-01T09:50:00-08:00") - 3600_000;
+const PAST = Date.parse("2026-12-01T09:50:00-08:00") + 3600_000;
+
+test("a timed board pin says when it ends, and Pin stays on for that board so it can be made permanent", () => {
+  const timed = control({ what: "board", board: "desk", until: UNTIL });
+  const v = boardsView(base({ control: timed, now: FUTURE, selected: "desk" }));
+  assert.equal(v.line, `Pinned: Desk day until ${clock12FromIso(UNTIL)}.`);
+  assert.equal(v.pin.enabled, true);
+  assert.equal(v.unpin.enabled, true);
+  assert.equal(v.rows[0].pinned, true);
+});
+
+test("a forever pin keeps Pin off for its own board", () => {
+  const forever = control({ what: "board", board: "desk", until: null });
+  assert.equal(boardsView(base({ control: forever, selected: "desk" })).pin.enabled, false);
+});
+
+test("an expired pin is no pin: nothing marked, Unpin off, the plain line", () => {
+  const expired = control({ what: "board", board: "desk", until: UNTIL });
+  const v = boardsView(base({ control: expired, now: PAST }));
+  assert.ok(v.rows.every((r) => !r.pinned));
+  assert.equal(v.unpin.enabled, false);
+  assert.equal(v.line, "Tap a board for Office, then Pin or Show now.");
+});
+
+test("the buttons and lines name the frame", () => {
+  const v = boardsView(base({ selected: "desk", frameLabel: "Nightstand" }));
+  assert.equal(v.pin.label, "Pin to Nightstand");
+  assert.equal(v.showNow.label, "Show now on Nightstand");
+  assert.equal(v.unpin.label, "Unpin from Nightstand");
+  assert.match(v.line, /Nightstand/);
 });

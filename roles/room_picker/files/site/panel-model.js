@@ -104,8 +104,11 @@ export function stripParts({ thermostat = null, garage = null, now, locale } = {
 
 // Where a sub-screen's Back goes and what the button says: Boards returns to Frames
 // (named for the screen it is on, as the approved mockup shows), the rest to More.
-export function backTarget(screen) {
-  return screen === "boards" ? { hash: "#frame", label: "Boards" } : { hash: BACK_HASH, label: "More" };
+// With two or more frames the title also names the frame the buttons act on.
+export function backTarget(screen, ctx) {
+  if (screen !== "boards") return { hash: BACK_HASH, label: "More" };
+  const named = ctx && ctx.frames >= 2 && ctx.frameLabel;
+  return { hash: "#frame", label: named ? `Boards: ${ctx.frameLabel}` : "Boards" };
 }
 
 // More's sub-screens put a back button where the status lives and hide the time.

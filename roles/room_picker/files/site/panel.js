@@ -140,7 +140,7 @@ export function initPanel(host) {
     const st = host.state;
     const back = stripBack(current);
     stripBackBtn.hidden = !back;
-    setText(stripBackLabel, backTarget(current).label);
+    setText(stripBackLabel, backTarget(current, { frameLabel: host.boardsInfo().frameLabel, frames: host.frames().length }).label);
     stripStatus.hidden = back;
     stripTime.hidden = back;
     const parts = stripParts({

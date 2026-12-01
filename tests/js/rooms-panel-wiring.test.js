@@ -82,3 +82,12 @@ test("rooms.js gives the panel host the Boards hooks and sends Show now through 
   assert.match(rooms, /boardsInfo:\s*\(\)/);
   assert.match(rooms, /showBoard:\s*\(board\)\s*=>\s*boardsDeps\.sendShowBoard\(/);
 });
+
+test("the panel's Unpin never raises the Undo toast (it would sit on the Pin button), and a refusal comes back to the line", () => {
+  assert.match(rooms, /unpin:\s*\(\)\s*=>\s*unpinFrame\(\{\s*undo:\s*false\s*\}\)/);
+  const fn = rooms.slice(rooms.indexOf("async function unpinFrame("));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  assert.match(body, /\{\s*undo\s*=\s*true\s*\}\s*=\s*\{\}/);
+  assert.match(body, /if \(!undo\)/);
+  assert.match(body, /ok: false, error: result\.error/);
+});

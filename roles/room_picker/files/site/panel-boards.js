@@ -22,17 +22,18 @@ export function createBoardsScreen(panel) {
   node.append(line, list, actions);
 
   let sent = null; // { frame, text, until } after a Show now the frame accepted
+  let sawChange = false; // a board change was on the way at the last render
   let selected = null;
   let error = null;
   let busy = false;
-  let rowsKey = "";
-  const rowNodes = new Map();
+  let orderKey = "";
+  const rowNodes = new Map(); // board id -> { b, name, sub, preview, key }
 
   function info() {
     return host.boardsInfo();
   }
   function view() {
-    return boardsView({ ...info(), selected });
+    return boardsView({ ...info(), selected, now: host.now() });
   }
 
   async function showNow() {
@@ -60,7 +61,8 @@ export function createBoardsScreen(panel) {
     error = null;
     const out = await pinBoard(info().frame, selected, "forever", host.post);
     busy = false;
-    if (!out.ok) error = out.message;
+    if (out.ok) sent = null;
+    else error = out.message;
     await host.refreshControl();
     render();
   }
@@ -69,29 +71,61 @@ export function createBoardsScreen(panel) {
     if (!view().unpin.enabled || busy) return;
     busy = true;
     error = null;
-    await host.unpin();
+    const out = await host.unpin();
     busy = false;
+    if (out && out.ok === false) error = out.error || "The frame could not be unpinned.";
+    else sent = null;
     render();
   }
 
-  function build(rows) {
-    list.replaceChildren();
-    rowNodes.clear();
+  // A row is a div role=button, not a button: its preview is made of divs, which a button
+  // may not hold. The same nodes are kept for a board across list changes.
+  function makeRow(id) {
+    const choose = () => {
+      selected = id;
+      error = null;
+      render();
+    };
+    const b = el("div", "p-brow");
+    b.setAttribute("role", "button");
+    b.setAttribute("tabindex", "0");
+    b.addEventListener("click", choose);
+    b.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        if (event.preventDefault) event.preventDefault();
+        choose();
+      }
+    });
+    const thumb = el("span", "p-brow-thumb");
+    const text = el("span", "p-brow-text");
+    const name = el("span", "p-brow-name");
+    const sub = el("span", "p-brow-line");
+    text.append(name, sub);
+    b.append(thumb, text);
+    return { b, name, sub, preview: createBoardPreview(document, thumb, window), key: "" };
+  }
+
+  function syncRows(rows) {
+    const keep = new Set(rows.map((r) => r.id));
+    for (const id of [...rowNodes.keys()]) if (!keep.has(id)) rowNodes.delete(id);
     for (const row of rows) {
-      const b = button("p-brow", "", () => {
-        selected = row.id;
-        error = null;
-        render();
-      });
-      const thumb = el("span", "p-brow-thumb");
-      const text = el("span", "p-brow-text");
-      const name = el("span", "p-brow-name");
-      const sub = el("span", "p-brow-line");
-      text.append(name, sub);
-      b.append(thumb, text);
-      list.appendChild(b);
-      createBoardPreview(document, thumb, window).update(row.board);
-      rowNodes.set(row.id, { b, name, sub });
+      let n = rowNodes.get(row.id);
+      if (!n) {
+        n = makeRow(row.id);
+        rowNodes.set(row.id, n);
+      }
+      const key = JSON.stringify(row.board);
+      if (key !== n.key) {
+        n.key = key;
+        n.preview.update(row.board);
+      }
+    }
+    const order = rows.map((r) => r.id).join("|");
+    if (order !== orderKey) {
+      orderKey = order;
+      const top = list.scrollTop;
+      list.replaceChildren(...rows.map((r) => rowNodes.get(r.id).b));
+      list.scrollTop = top;
     }
   }
 
@@ -99,11 +133,7 @@ export function createBoardsScreen(panel) {
     const { frame } = info();
     const v = view();
     if (!v.visible) return;
-    const key = JSON.stringify(v.rows.map((r) => r.board));
-    if (key !== rowsKey) {
-      rowsKey = key;
-      build(v.rows);
-    }
+    syncRows(v.rows);
     for (const row of v.rows) {
       const n = rowNodes.get(row.id);
       setText(n.name, row.name);
@@ -113,10 +143,17 @@ export function createBoardsScreen(panel) {
       n.b.setAttribute("aria-pressed", row.selected ? "true" : "false");
     }
     const change = host.frameChange();
+    const boardChange = Boolean(change) && change.action === "show_board";
+    // The Sent line belongs to the change in flight: it ends when the change ends, or
+    // goes away without one (a render that missed the short "done" window).
+    if (showNowEnded(change) || (sawChange && !boardChange)) sent = null;
+    sawChange = boardChange;
     const text = error || showNowText({ sent, view: change, frame, now: host.now(), fallback: v.line });
-    if (showNowEnded(change)) sent = null;
     setText(line, text);
     line.dataset.tone = error ? "warn" : "ok";
+    setText(pinBtn, v.pin.label);
+    setText(showBtn, v.showNow.label);
+    setText(unpinBtn, v.unpin.label);
     pinBtn.disabled = busy || !v.pin.enabled;
     showBtn.disabled = busy || !v.showNow.enabled;
     unpinBtn.disabled = busy || !v.unpin.enabled;

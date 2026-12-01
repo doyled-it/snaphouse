@@ -2,6 +2,7 @@
 // what the line says. The panel only chooses a board and pins or shows it. It never edits
 // boards, schedules, the gap or calendars (phones and desktops do). panel-boards.js draws.
 import { LIMITS } from "./boards-model.js";
+import { pinSummary } from "./rooms-model.js";
 
 // The chosen board id, or null when it is not (or no longer) one of the boards.
 export function selectedBoard(selected, boards) {
@@ -17,41 +18,45 @@ export function panelSentLine(frameLabel, holdUntilIso, clock) {
 
 // `control` is the parsed frame-control document (or null). The section is hidden when the
 // document is missing, has no boards key, does not list the frame, or the frame is offline.
-export function boardsView({ control, frame, frameLabel, offline, selected }) {
+// `now` (ms) decides whether a timed pin is still live, by the page's own `pinSummary` rule.
+export function boardsView({ control, frame, frameLabel, offline, selected, now }) {
   const entry = control && control.available && control.boardsAvailable && control.frames ? control.frames[frame] : null;
   if (!entry || offline) {
-    return { visible: false, rows: [], pin: { enabled: false }, showNow: { enabled: false }, unpin: { enabled: false }, line: "" };
+    const off = { enabled: false, label: "" };
+    return { visible: false, rows: [], pin: off, showNow: off, unpin: off, line: "" };
   }
   const boards = Array.isArray(control.boards) ? control.boards : [];
   const chosen = selectedBoard(selected, boards);
-  const pin = entry.pin && entry.pin.what === "board" ? entry.pin : null;
-  const pinnedId = pin ? pin.board : null;
-  const nameOf = (id) => {
-    const found = boards.find((b) => b.id === id);
-    return found ? found.name : "a board";
-  };
+  const names = Object.fromEntries(boards.map((b) => [b.id, b.name]));
+  // Any live pin (a picture, weather, a board) is shown and can be removed; an expired one is none.
+  const pinText = pinSummary(entry.pin, now, names);
+  const live = pinText ? entry.pin : null;
+  const boardPin = live && live.what === "board" ? live : null;
+  const pinnedId = boardPin ? boardPin.board : null;
+  const timed = Boolean(boardPin) && boardPin.until !== null && boardPin.until !== undefined;
+  const nameOf = (id) => names[id] || "a board";
   const rows = boards.map((b) => {
     const pinned = b.id === pinnedId;
-    const isChosen = b.id === chosen;
     return {
       id: b.id,
       name: b.name,
       board: b,
-      selected: isChosen,
+      selected: b.id === chosen,
       pinned,
-      line: pinned ? `Pinned on ${frameLabel}` : isChosen ? "Chosen" : "Tap to choose",
+      line: pinned ? `Pinned on ${frameLabel}` : b.id === chosen ? "Chosen" : "Tap to choose",
     };
   });
-  let line = "Tap a board, then Pin or Show now.";
+  let line = `Tap a board for ${frameLabel}, then Pin or Show now.`;
   if (boards.length === 0) line = "No boards yet. Make one on a phone.";
-  else if (chosen) line = `${nameOf(chosen)} is chosen. Pin it or show it now.`;
-  if (pin && (!chosen || chosen === pinnedId)) line = `Pinned: ${nameOf(pinnedId)}. The frame keeps it until you unpin.`;
+  else if (chosen && live && chosen !== pinnedId) line = `${nameOf(chosen)} is chosen. Pinning it to ${frameLabel} replaces what is pinned there.`;
+  else if (chosen && !live) line = `${nameOf(chosen)} is chosen. Pin it to ${frameLabel} or show it there now.`;
+  else if (live) line = `${pinText}.`;
   return {
     visible: true,
     rows,
-    pin: { enabled: Boolean(chosen) && chosen !== pinnedId },
-    showNow: { enabled: Boolean(chosen) },
-    unpin: { enabled: Boolean(pin) },
+    pin: { enabled: Boolean(chosen) && (chosen !== pinnedId || timed), label: `Pin to ${frameLabel}` },
+    showNow: { enabled: Boolean(chosen), label: `Show now on ${frameLabel}` },
+    unpin: { enabled: Boolean(live), label: `Unpin from ${frameLabel}` },
     line,
   };
 }

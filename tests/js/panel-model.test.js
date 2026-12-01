@@ -337,3 +337,9 @@ test("Boards is a sub-screen whose Back returns to Frames, the others return to 
   assert.deepEqual(boardsBackTarget("boards"), { hash: "#frame", label: "Boards" });
   assert.deepEqual(boardsBackTarget("gallery"), { hash: "#more", label: "More" });
 });
+
+test("with two or more frames the Boards strip title names the frame, with one it does not", () => {
+  assert.deepEqual(boardsBackTarget("boards", { frameLabel: "Office", frames: 2 }), { hash: "#frame", label: "Boards: Office" });
+  assert.deepEqual(boardsBackTarget("boards", { frameLabel: "Office", frames: 1 }), { hash: "#frame", label: "Boards" });
+  assert.deepEqual(boardsBackTarget("gallery", { frameLabel: "Office", frames: 2 }), { hash: "#more", label: "More" });
+});

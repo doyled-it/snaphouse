@@ -1609,12 +1609,14 @@ html[data-panel] .p-boards {
 }
 html[data-panel] .p-boards-line {
   flex: none;
-  height: 36px;
-  line-height: 36px;
+  min-height: 28px;
+  max-height: 56px;
+  line-height: 28px;
   font-size: 20px;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: oklch(0.88 0.02 var(--h, 255));
 }
 html[data-panel] .p-boards-line[data-tone="warn"] {
@@ -1642,6 +1644,9 @@ html[data-panel] .p-brow {
   color: inherit;
   text-align: left;
 }
+html[data-panel] .p-brow:active {
+  filter: brightness(1.3);
+}
 html[data-panel] .p-brow[data-selected="true"] {
   border-color: oklch(0.8 0.12 var(--h, 255));
 }
@@ -1650,7 +1655,7 @@ html[data-panel] .p-brow[data-pinned="true"] {
 }
 html[data-panel] .p-brow-thumb {
   flex: none;
-  width: 130px;
+  width: 112px;
   display: block;
 }
 html[data-panel] .p-brow-text {
@@ -1677,12 +1682,14 @@ html[data-panel] .p-boards-actions {
 }
 html[data-panel] .p-boards-btn {
   flex: 1 1 0;
+  min-width: 0;
   min-height: 76px;
+  line-height: 1.15;
   border: 0;
   border-radius: 14px;
   background: oklch(0.34 0.05 var(--h, 255));
   color: inherit;
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
 }
 html[data-panel] .p-boards-btn:disabled {
