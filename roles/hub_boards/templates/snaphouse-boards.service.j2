@@ -2,14 +2,18 @@
 # host; change the template and let self-update roll it out.
 #
 # It keeps the owner's private calendar links, fetches them every few minutes, and
-# publishes board-data.json for the frames. It also serves the small loopback HTTP API
+# publishes board-data.json for the frames. It also reads the printer (below) and serves the small loopback HTTP API
 # (127.0.0.1:{{ boards_port }}) nginx proxies at /api/boards/. LAN only; there is no
 # inbound access from the internet (AGENTS.md). Hub only.
 #
 # It runs as its own unprivileged user and may write exactly two directories: its
 # private state (calendars.json, mode 0600) and its public output. Outbound is HTTPS
 # to calendar.google.com and calendar.proton.me only, enforced in the service by a host
-# allowlist, not here. UMask 0077 keeps every file it makes private unless the code
+# allowlist, not here. The one other outbound is the printer reader: a listen-only MQTT
+# client to the printer on the home LAN, TCP 8883 only (the address is in printer.json,
+# 0600, never here). systemd cannot filter by port, so the code enforces it: the port is a
+# constant, the address must be private or link-local, and there is no inbound access of
+# any kind. No IPAddressDeny is set, so the LAN stays reachable. UMask 0077 keeps every file it makes private unless the code
 # sets a mode (board-data.json is set to 0644 explicitly so nginx can read it).
 [Unit]
 Description=snaphouse boards service (calendars and board-data.json)

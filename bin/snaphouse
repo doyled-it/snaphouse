@@ -18,6 +18,7 @@ commands:
   verify    run the on-device health checks
   status    print this machine's status JSON
   update    fetch main, apply site.yml, and verify (self-update)
+  printer   set up and check the printer reader (hub): setup | probe | forget-cert | status
 EOF
 }
 
@@ -25,7 +26,7 @@ EOF
 # usage and exits 2 (see main).
 wired_command() {
     case "$1" in
-        pair | update | verify | status) return 0 ;;
+        pair | update | verify | status | printer) return 0 ;;
         *) return 1 ;;
     esac
 }

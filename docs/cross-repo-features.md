@@ -744,8 +744,9 @@ board is up, and not at all otherwise.
   source last produced the value (UTC with a Z, or null); a reader treats a block as stale when
   `now - as_of > stale_after_s` or `as_of` is null with data present. Staleness is judged by the
   frame; a stale block keeps its last value under a marker (design, gate U).
-- `printer` and `claude` are `{"as_of": null, "stale_after_s": 300, "data": null}` until later
-  changes fill them (the hub's Bambu reader and the Mac feed). The service keeps whatever it last
+- `claude` is `{"as_of": null, "stale_after_s": 300, "data": null}` until a later change fills it (the
+  Mac feed); `printer` is filled by the hub's Bambu reader (below) and is that placeholder while no printer
+  is set up. The service keeps whatever it last
   published there across a rebuild or restart. A reader treats unknown keys inside `data` as absent.
 - `generated_at` is rewritten at most once a minute when nothing else changed, so it proves the
   service is alive but is not a change signal; compare `blocks` for that.
@@ -773,6 +774,23 @@ board is up, and not at all otherwise.
   `state_text`, `drawer_percent`, `drawer_full` and `litter_percent`, and `last_visit` (the newest cat
   visit); cat names, weights, settings and recent lists are never copied. A value of the wrong type
   becomes null; `garage.data` is null when there is no door state.
+- *Printer.* Read live on the hub from a Bambu Lab printer on the LAN by a listen-only MQTT client (no
+  PUBLISH is ever sent; see AGENTS.md, "Printer reader"). `data` is null when no printer is set up, or until
+  the first `gcode_state` has been seen after a fresh start (Bambu sends only changed fields and a
+  subscribe-only client cannot ask for a full report). Otherwise:
+  `{"state": "idle"|"printing"|"paused"|"finished"|"failed", "percent": int|null, "minutes_left": int|null,
+  "name": str|null, "finished_at": iso|null, "failed_at": iso|null, "online": bool, "urgent":
+  "print_failed"|null}`. `percent` (0 to 100) and `minutes_left` are set only while `printing` or `paused`,
+  and are null until the printer has reported them. `name` is the job name (at most 60 characters, extension
+  removed), null when idle; it is personal data, so a frame shows it only on a large slot and never logs it.
+  `finished` and `failed` stay until the next print starts (they never time out to idle) and carry
+  `finished_at` or `failed_at` (UTC, Z) so a reader can show how long ago; the hub keeps both in a private
+  state file, so a hub restart keeps them. `online` is false when the printer has sent nothing for 5 minutes;
+  the last value stays with `as_of` (the time of the last message, moved on at most once a minute while the
+  shown values are unchanged) and the usual `stale_after_s` 300 rule makes the block stale. `urgent` is
+  `"print_failed"` for 10 minutes after a move into FAILED, or after `print_error` first turns nonzero during a
+  print, and null otherwise; the frame treats it as an urgent event. Republished when state, percent (1 percent
+  steps; a frame buckets as it wishes), minutes left, name, `online` or `urgent` changes.
 - *Origin rule.* `/board-data.json` and every `/api/boards/` route are for the home network only.
   nginx sets `X-Snaphouse-Origin` from homebody's `$snaphouse_origin` map; `/board-data.json` answers 403
   to anything but `home` (a missing header or the tunnel included), and there is no per-frame key. A

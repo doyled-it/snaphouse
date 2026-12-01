@@ -260,3 +260,62 @@ def test_agents_outbound_list_names_the_two_calendar_hosts():
     text = (REPO / "AGENTS.md").read_text()
     assert "calendar.google.com" in text and "calendar.proton.me" in text
     assert "## Boards data service" in text
+
+
+# --------------------------------------------------------------------------- #
+# the printer reader (H4)
+# --------------------------------------------------------------------------- #
+
+
+def test_role_restarts_the_service_when_the_printer_modules_change():
+    loops = [t.get("loop") for t in _find("copy") if ".sha1" in str(_module(t)[1].get("dest", ""))]
+    flat = [i for loop in loops if loop for i in loop]
+    assert {"bambu.py", "mqttmini.py"} <= set(flat)
+
+
+def test_role_keeps_the_printer_secret_files_private_when_they_exist():
+    stats = _find("stat")
+    assert stats, "the role must look for the printer files"
+    looked = [i for t in stats for i in (t.get("loop") or [])]
+    assert {"printer.json", "printer-cert.sha256", "printer-state.json"} <= set(looked)
+    fixes = [t for t in _find("file") if "printer_files" in str(t.get("loop", ""))]
+    assert fixes
+    args = _module(fixes[0])[1]
+    assert args["mode"] == "0600" and args["owner"] == "boards"
+    assert "exists" in str(fixes[0].get("when"))
+    # Absent files are never created by the role (setup creates them).
+    assert "state" not in args or args["state"] == "file"
+
+
+def test_unit_does_not_filter_the_lan_so_the_reader_can_reach_the_printer():
+    unit = _render(UNIT_TEMPLATE)
+    code = _code(unit)
+    assert "IPAddressDeny" not in code and "IPAddressAllow" not in code
+    assert "AF_INET" in code and "ReadWritePaths=/var/lib/snaphouse/boards " in code
+    assert "8883" in unit  # the comment names the one extra port, in the header
+    assert "never inbound" in unit.lower() or "no inbound" in unit.lower()
+
+
+def test_verify_check_covers_the_printer_reader_without_failing_on_a_quiet_printer():
+    text = VERIFY_CHECK.read_text()
+    code = _code(text)
+    assert "printer.json" in code
+    assert "stat -c %a" in code
+    assert '.blocks.printer | has("data")' in text
+    # An idle printer may say nothing for hours, so staleness of the printer block is
+    # never a failure (it would roll back a self-update).
+    assert "as_of" not in code
+
+
+def test_agents_documents_the_printer_reader_and_its_one_outbound_lan_port():
+    text = (REPO / "AGENTS.md").read_text()
+    assert "## Printer reader" in text
+    assert "TCP 8883" in text and "printer.json" in text
+    for needle in ("subscribe only", "printer-cert.sha256", "forget-cert", "snaphouse printer probe"):
+        assert needle in text
+
+
+def test_cross_repo_contract_documents_the_printer_block():
+    text = (REPO / "docs/cross-repo-features.md").read_text()
+    for needle in ('"print_failed"', "finished_at", "failed_at", "*Printer.*"):
+        assert needle in text

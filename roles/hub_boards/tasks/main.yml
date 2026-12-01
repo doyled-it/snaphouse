@@ -34,6 +34,29 @@
     group: boards
     mode: "0700"
 
+- name: Look for the printer secret files
+  # `snaphouse printer setup` creates these (printer.json, the certificate pin, the
+  # Finished/Failed memory). The role never creates them; it only keeps them private.
+  ansible.builtin.stat:
+    path: "/var/lib/snaphouse/boards/{{ item }}"
+  loop:
+    - printer.json
+    - printer-cert.sha256
+    - printer-state.json
+  register: hub_boards_printer_files
+
+- name: Keep the printer secret files private to the boards user
+  ansible.builtin.file:
+    path: "/var/lib/snaphouse/boards/{{ item.item }}"
+    state: file
+    owner: boards
+    group: boards
+    mode: "0600"
+  loop: "{{ hub_boards_printer_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+
 - name: Create the public boards directory
   # board-data.json lives here, world-readable so nginx (www-data) can serve it.
   ansible.builtin.file:
@@ -82,7 +105,7 @@
 
 # The service runs its code in place from /opt/snaphouse, so restart it when its
 # modules change on a self-update. boards.py is the service, boarddata.py builds the
-# document and icscal.py reads the calendars. Gated on the on-device checkout (absent
+# document, icscal.py reads the calendars, bambu.py and mqttmini.py read the printer. Gated on the on-device checkout (absent
 # in the CI container).
 - name: Record the boards module digests so the service restarts when they change
   ansible.builtin.copy:
@@ -95,6 +118,8 @@
     - boards.py
     - boarddata.py
     - icscal.py
+    - bambu.py
+    - mqttmini.py
   when: common_systemd_init
   notify: Restart the boards service
 
