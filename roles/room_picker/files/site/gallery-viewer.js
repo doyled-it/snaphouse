@@ -81,12 +81,21 @@ export function galleryHash(pieceId) {
   return `#gallery/${encodeURIComponent(pieceId)}`;
 }
 
-// The piece a hash names (#gallery/<id>, or the old #art/<id>), or null.
-export function pieceIdFromHash(hash) {
+// A folder's grid rides in the hash as #gallery/folder/<name>. A piece hash
+// encodes its whole id as one segment (galleryHash), so it never holds a raw
+// slash and can never be read as a folder.
+const FOLDER_HASH = /^#(?:gallery|art)\/folder\//i;
+
+export function galleryFolderHash(name) {
+  return `#gallery/folder/${encodeURIComponent(name)}`;
+}
+
+// The folder a hash names (#gallery/folder/<name>, or the old #art/ form), or null.
+export function folderFromHash(hash) {
   if (typeof hash !== "string") {
     return null;
   }
-  const match = /^#(?:gallery|art)\/(.+)$/i.exec(hash);
+  const match = /^#(?:gallery|art)\/folder\/(.+)$/i.exec(hash);
   if (!match) {
     return null;
   }
@@ -95,6 +104,38 @@ export function pieceIdFromHash(hash) {
   } catch (err) {
     return null;
   }
+}
+
+// The piece a hash names (#gallery/<id>, or the old #art/<id>), or null.
+export function pieceIdFromHash(hash) {
+  if (typeof hash !== "string") {
+    return null;
+  }
+  const match = /^#(?:gallery|art)\/(.+)$/i.exec(hash);
+  if (!match || FOLDER_HASH.test(hash)) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(match[1]);
+  } catch (err) {
+    return null;
+  }
+}
+
+// What a Gallery hash asks for, given the folder the grid is filtered to. A piece
+// hash is the viewer: it leaves the folder and page alone, so Back lands on the
+// same grid. A folder hash resets the page only when it names a different folder
+// (opening the folder the page already holds, from Back or Show in library, keeps
+// its page).
+export function galleryRoute(hash, currentFilter) {
+  if (pieceIdFromHash(hash) !== null) {
+    return { kind: "piece" };
+  }
+  const name = folderFromHash(hash);
+  if (name === null) {
+    return { kind: "home" };
+  }
+  return { kind: "folder", name, reset: name !== currentFilter };
 }
 
 // Which list the viewer steps through: the grid's filtered pieces, or the whole

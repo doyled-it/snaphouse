@@ -656,6 +656,11 @@
     grid-row: 1 / span 2;
   }
 
+  html:not([data-panel]) #screen-frame > #rotation {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
   html:not([data-panel]) #screen-frame > #art-history-section {
     grid-column: 2;
     grid-row: 1;

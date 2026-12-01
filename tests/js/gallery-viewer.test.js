@@ -7,6 +7,9 @@ import {
   swipeDirection,
   galleryHash,
   pieceIdFromHash,
+  galleryFolderHash,
+  folderFromHash,
+  galleryRoute,
   viewerSource,
   idAfterRemoval,
   historyViewerItem,
@@ -226,4 +229,35 @@ test("a history item carries the library piece's crop, automatic box and eligibi
   const unknown = historyViewerItem({ piece: { file: "a.jpg", title: "A" }, id: "a.jpg", origId: "x", known: null, fallbackUrl: "/art/a.jpg" });
   assert.equal(unknown.crop, null);
   assert.equal(unknown.autoCrop, null);
+});
+
+test("galleryFolderHash and folderFromHash round trip a folder name", () => {
+  assert.equal(galleryFolderHash("Family trip"), "#gallery/folder/Family%20trip");
+  assert.equal(folderFromHash("#gallery/folder/Family%20trip"), "Family trip");
+  assert.equal(folderFromHash("#art/folder/Posters"), "Posters");
+  assert.equal(folderFromHash("#gallery"), null);
+  assert.equal(folderFromHash("#gallery/folder/"), null);
+  assert.equal(folderFromHash("#gallery/folder/%E0%A4%A"), null);
+  assert.equal(folderFromHash(null), null);
+});
+
+test("a folder hash never reads as a piece, and an encoded piece id still does", () => {
+  assert.equal(pieceIdFromHash("#gallery/folder/Posters"), null);
+  assert.equal(pieceIdFromHash(galleryHash("folder/x.jpg")), "folder/x.jpg");
+  assert.equal(pieceIdFromHash("#gallery/Posters%2Fa.jpg"), "Posters/a.jpg");
+});
+
+test("galleryRoute: a piece hash is the viewer and never changes the folder or page", () => {
+  assert.deepEqual(galleryRoute(galleryHash("Landscapes/fog.jpg"), "Landscapes"), { kind: "piece" });
+  assert.deepEqual(galleryRoute("#art/Landscapes%2Ffog.jpg", "Abstract"), { kind: "piece" });
+});
+
+test("galleryRoute: a folder hash resets the page only for a different folder", () => {
+  assert.deepEqual(galleryRoute("#gallery/folder/Landscapes", "Landscapes"), { kind: "folder", name: "Landscapes", reset: false });
+  assert.deepEqual(galleryRoute("#gallery/folder/Posters", "Landscapes"), { kind: "folder", name: "Posters", reset: true });
+});
+
+test("galleryRoute: plain gallery is home", () => {
+  assert.deepEqual(galleryRoute("#gallery", "Landscapes"), { kind: "home" });
+  assert.deepEqual(galleryRoute("#art", "all"), { kind: "home" });
 });

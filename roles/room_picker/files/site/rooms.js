@@ -40,7 +40,6 @@ import {
   parseArtControl,
   piecesInFolder,
   rotationSummary,
-  intervalOptions,
   apiRequest,
   libraryRefreshMayRebuild,
   movedPieceId,
@@ -96,6 +95,16 @@ import {
   viewOf as changeView,
 } from "./frame-change-model.js";
 import { createAutosave, changedKeys, saveStatus } from "./autosave-queue.js";
+import {
+  effectiveArt,
+  folderChips,
+  folderRotatingFrames,
+  intervalSegments,
+  nowView,
+  rotatingLabel,
+  runPlan as runFramePlan,
+  seedFor,
+} from "./frame-art-model.js";
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
 import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
@@ -147,9 +156,12 @@ import { cropRequest, effectiveBox, tileCropStyle } from "./crop-model.js";
 import { createCropEditor } from "./crop-editor.js";
 import { paintCropOverlay } from "./crop-overlay.js";
 import {
+  folderFromHash,
   frameButtons,
   framePickerView,
+  galleryFolderHash,
   galleryHash,
+  galleryRoute,
   historyViewerItem,
   idAfterRemoval,
   pieceIdFromHash,
@@ -343,7 +355,7 @@ const els = {
 
   rooms: document.getElementById("rooms"),
 
-  library: document.getElementById("library"),
+  library: document.getElementById("folder-view"),
   galleryGridView: document.getElementById("gallery-grid-view"),
   galleryViewer: document.getElementById("gallery-viewer"),
   viewerClose: document.getElementById("viewer-close"),
@@ -374,8 +386,17 @@ const els = {
   viewerMove: document.getElementById("viewer-move"),
   viewerTrash: document.getElementById("viewer-trash"),
   viewerNote: document.getElementById("viewer-note"),
-  libraryCount: document.getElementById("library-count"),
-  artFolderFilter: document.getElementById("art-folder-filter"),
+  galleryHome: document.getElementById("gallery-home"),
+  galleryFrames: document.getElementById("gallery-frames"),
+  galleryFrameList: document.getElementById("gallery-frame-list"),
+  galleryFolders: document.getElementById("gallery-folders"),
+  galleryFolderList: document.getElementById("gallery-folder-list"),
+  folderBack: document.getElementById("folder-back"),
+  folderTitle: document.getElementById("lib-h"),
+  folderRotating: document.getElementById("folder-rotating"),
+  frameArtH: document.getElementById("frame-art-h"),
+  frameArtNote: document.getElementById("frame-art-note"),
+  frameArtError: document.getElementById("frame-art-error"),
   enteSync: document.getElementById("ente-sync"),
   artGrid: document.getElementById("art-grid"),
   artGridEmpty: document.getElementById("art-grid-empty"),
@@ -474,7 +495,11 @@ const state = {
   change: null,
   artFilter: ALL_FOLDERS,
   libPage: 0,
-  artIntervalBuilt: false,
+  // The folder whose grid the Gallery shows (#gallery/folder/<name>), or null
+  // for Gallery home; what each frame shows now; the last drawn per-frame art.
+  galleryFolder: null,
+  frameNow: {},
+  frameArtShown: null,
   artRefreshPending: false,
 
   // The Gallery viewer: the piece id it shows (null when closed), whether this
@@ -695,6 +720,9 @@ function showScreen(name) {
   // waiting up to a second for the next tick. The devices list too.
   maybePollPairing();
   maybePollDevices();
+  if (screen === "gallery" && changed) {
+    refreshFrame();
+  }
   if (screen === "climate" && changed) {
     refreshClimate();
   }
@@ -816,6 +844,7 @@ function applyHash() {
     history.replaceState(null, "", hash);
   }
   showScreen(screen);
+  syncGalleryFolder();
   syncViewer();
 }
 
@@ -1242,6 +1271,16 @@ async function refreshFrame() {
       } catch (err) {
         // Keep the last-good mirror for this frame on a transient error.
       }
+      // Gallery home names what every frame shows, so read the other frames'
+      // history in the same pass (the chosen frame's comes from refreshArt).
+      if (state.screen === "gallery" && id !== state.selectedFrame) {
+        try {
+          const response = await fetch(urls.history, { cache: "no-store" });
+          state.frameNow[id] = response.ok ? artFromHistory(await response.json()).current : null;
+        } catch (err) {
+          // Keep the last-good title for this frame.
+        }
+      }
     })
   );
   // Keep only the current frames, so a removed frame does not linger offline.
@@ -1263,6 +1302,7 @@ function applyMirrors(legacy) {
   renderFrameCaption(state.artCurrent);
   updateSections();
   state.framesProbed = true;
+  renderGalleryHome();
   syncFrameTab();
 }
 
@@ -1393,8 +1433,8 @@ function wireFrameControl() {
       sharedQueue.flush();
     }
   });
-  els.artInterval.addEventListener("change", () => {
-    rotationQueue.edit({ rotate_minutes: Number(els.artInterval.value) }, { delayMs: 0 });
+  els.folderBack.addEventListener("click", () => {
+    window.location.hash = "#gallery";
   });
 }
 
@@ -1472,6 +1512,8 @@ function renderFrameControl() {
   els.pinStatus.textContent = summary || "";
   updateSections();
 
+  renderFrameArt();
+
   // Frame settings (Frame screen).
   els.fsUnavailable.hidden = available;
   els.fsBody.hidden = !available;
@@ -1505,8 +1547,15 @@ const SHARED_KEY_GROUPS = {
 };
 const frameQuietQueues = new Map();
 const frameQuietStates = new Map();
-let rotationWritten = {};
-let rotationState = "idle";
+// Per-frame art: one queue per frame (the interval and one switch per folder),
+// what the hub last held, what the page shows (the owner's edits included), and
+// the frames whose last write the hub refused.
+const frameArtQueues = new Map();
+const frameArtStates = new Map();
+const frameArtWritten = new Map();
+const frameArtView = new Map();
+const frameArtRefused = new Set();
+const frameArtErrors = new Map();
 
 const sharedQueue = createAutosave({
   write: writeSharedSettings,
@@ -1516,18 +1565,30 @@ const sharedQueue = createAutosave({
   },
 });
 
-const rotationQueue = createAutosave({
-  write: writeRotation,
-  onState: (next) => {
-    rotationState = next;
-    showSaveStatus("rotation", next, () => rotationQueue.retry());
-  },
-});
+function frameArtQueue(frame) {
+  let queue = frameArtQueues.get(frame);
+  if (!queue) {
+    queue = createAutosave({
+      write: (obj) => writeFrameArt(frame, obj),
+      onState: (next) => {
+        frameArtStates.set(frame, next);
+        if (frame === state.selectedFrame) {
+          // A refused change shows the hub's sentence, not "Saved".
+          showSaveStatus("rotation", next === "saved" && frameArtRefused.has(frame) ? "idle" : next, () => queue.retry());
+        }
+      },
+    });
+    frameArtQueues.set(frame, queue);
+  }
+  return queue;
+}
 
 // Send any edit still waiting out its pause (a tab hidden or closed mid-edit).
 function flushSettings() {
   sharedQueue.flush();
-  rotationQueue.flush();
+  for (const queue of frameArtQueues.values()) {
+    queue.flush();
+  }
   climateQueue.flush();
   garageQueue.flush();
   litterCard.flush();
@@ -1816,26 +1877,46 @@ async function writeFrameQuiet(frame, obj) {
   refreshFrameControl();
 }
 
-// The rotation write: the change-every interval and each folder switch, one
-// request per changed key, in order.
-async function writeRotation(obj) {
-  for (const key of changedKeys(rotationWritten, obj)) {
-    let result;
-    if (key === "rotate_minutes") {
-      result = await postApi("/api/art/settings", { rotate_minutes: obj[key] });
-    } else if (key.startsWith("folder:")) {
-      result = await postApi("/api/art/folder/enable", { name: key.slice(7), enabled: obj[key] });
-    } else {
-      continue;
-    }
-    if (!result.ok) {
-      throw new Error(result.error);
-    }
-    rotationWritten = { ...rotationWritten, [key]: obj[key] };
+// One frame's art write: the change-every interval and each folder switch, one
+// request per changed key, in order. The first write for a frame makes the hub
+// copy the shared values into its own entry, so each request carries only its
+// own key. A folder removed since the page last read the library comes back 404:
+// the hub's sentence is shown, the library is read again, and the rest go on.
+async function writeFrameArt(frame, obj) {
+  frameArtRefused.delete(frame);
+  const out = await runFramePlan(frameArtWritten.get(frame) || {}, obj, frame, !(state.artControl && state.artControl.perFrame), postApi);
+  frameArtWritten.set(frame, out.written);
+  const message = out.failed || out.refused;
+  setFrameArtError(frame, message);
+  if (out.rereadFrames) {
+    refreshFrameControl();
+  }
+  if (out.failed) {
+    throw new Error(out.failed);
+  }
+  if (out.refused) {
+    frameArtRefused.add(frame);
   }
   refreshArt();
   refreshFrame();
   refreshLibrary();
+}
+
+// The hub's sentence for a frame's last refused write, shown only while that
+// frame is the chosen one.
+function setFrameArtError(frame, message) {
+  if (message) {
+    frameArtErrors.set(frame, message);
+  } else {
+    frameArtErrors.delete(frame);
+  }
+  if (frame === state.selectedFrame) {
+    if (message) {
+      showFieldError(els.frameArtError, message);
+    } else {
+      clearFieldError(els.frameArtError);
+    }
+  }
 }
 
 async function toggleKeepShowing() {
@@ -2063,9 +2144,11 @@ async function refreshArt() {
     return;
   }
   state.artCurrent = art.current;
+  state.frameNow[state.selectedFrame] = art.current;
   state.artHistory = art.history;
   renderFrameCaption(art.current);
   renderArtHistory(art.history);
+  renderGalleryHome();
   updateSections();
 }
 
@@ -2656,12 +2739,6 @@ function wireArtManager() {
     frameDeleteCurrent();
   });
 
-  els.artFolderFilter.addEventListener("change", () => {
-    state.artFilter = els.artFolderFilter.value;
-    state.libPage = 0;
-    renderLibraryGrid();
-  });
-
   els.libPrev.addEventListener("click", () => {
     state.libPage -= 1;
     renderLibraryGrid();
@@ -2762,39 +2839,9 @@ function renderLibrary() {
     return;
   }
 
-  if (!state.artIntervalBuilt) {
-    els.artInterval.replaceChildren();
-    for (const option of intervalOptions()) {
-      const el = document.createElement("option");
-      el.value = String(option.minutes);
-      el.textContent = option.label;
-      els.artInterval.append(el);
-    }
-    state.artIntervalBuilt = true;
-  }
-  if (settled(rotationState)) {
-    els.artInterval.value = String(control.rotateMinutes);
-    const seed = { rotate_minutes: control.rotateMinutes };
-    for (const folder of index.folders) {
-      seed[`folder:${folder.name}`] = control.foldersEnabled.includes(folder.name);
-    }
-    rotationWritten = seed;
-    rotationQueue.seed(seed);
-  }
+  seedFrameArt(index, control);
 
-  const summary = rotationSummary(index, control);
-  els.artRotationSummary.textContent = summary.text;
-  els.artRotationSummary.classList.toggle("empty", summary.empty);
-  renderFolderChips(index, control);
-
-  // The library count, in plain words.
-  const total = index.pieces.length;
-  if (total === 0) {
-    els.libraryCount.textContent = "No pictures yet";
-  } else {
-    const noun = total === 1 ? "picture" : "pictures";
-    els.libraryCount.textContent = `${total} ${noun}, ${summary.count} in rotation`;
-  }
+  renderFrameArt();
 
   const folderNames = index.folders.map((f) => f.name);
   const writableNames = index.folders.filter((f) => !isReadOnlyFolder(f)).map((f) => f.name);
@@ -2805,42 +2852,336 @@ function renderLibrary() {
     state.artFilter = ALL_FOLDERS;
     state.libPage = 0;
   }
-  fillSelect(
-    els.artFolderFilter,
-    [{ value: ALL_FOLDERS, label: "All folders" }, ...index.folders.map((f) => ({ value: f.name, label: folderDisplayName(f) }))],
-    state.artFilter
-  );
+  syncGalleryFolder();
   fillSelect(els.artUploadFolder, writableNames.map((n) => ({ value: n, label: n })), els.artUploadFolder.value);
 
   renderLibraryGrid();
+  renderGalleryHome();
   renderFolderList(index);
   renderTrash(index);
   updateSections();
   syncViewer();
 }
 
-function renderFolderChips(index, control) {
-  if (!settled(rotationState)) {
+// Take the hub's per-frame values for every frame whose queue holds nothing of
+// the owner's (idle or saved), so a poll never overwrites a pending, saving or
+// failed edit.
+function seedFrameArt(index, control) {
+  for (const frame of frameIds()) {
+    if (!settled(frameArtStates.get(frame) || "idle")) {
+      continue;
+    }
+    const seed = seedFor(index, control, frame);
+    frameArtWritten.set(frame, seed);
+    frameArtView.set(frame, seed);
+    frameArtQueue(frame).seed(seed);
+  }
+}
+
+function frameRow(id) {
+  return frameList(state.frameControl, state.mirrors).find((row) => row.id === id) || { id, label: id, offline: false };
+}
+
+// One edit on the Frame tab's art group: shown at once, written through the
+// chosen frame's queue (chips write now, as every switch does).
+function editFrameArt(patch) {
+  const frame = state.selectedFrame;
+  frameArtView.set(frame, { ...(frameArtView.get(frame) || {}), ...patch });
+  frameArtQueue(frame).edit(patch, { delayMs: 0 });
+  renderFrameArt();
+}
+
+// The chosen frame's folders and interval, from what the page holds for it (the
+// hub's values until the owner edits). Redrawn only when something visible
+// changed, so a poll leaves focus and hover alone.
+function renderFrameArt() {
+  const index = state.artIndex;
+  const control = state.artControl;
+  const frame = state.selectedFrame;
+  const view = frameArtView.get(frame);
+  const shown = Boolean(index && control && frame && view);
+  els.rotation.hidden = !shown;
+  if (!shown) {
     return;
   }
-  const enabled = new Set(control.foldersEnabled);
-  els.artFolderChips.replaceChildren();
-  for (const folder of index.folders) {
-    const chip = document.createElement("button");
-    chip.className = "chip";
-    chip.type = "button";
-    const on = enabled.has(folder.name);
-    chip.setAttribute("aria-pressed", on ? "true" : "false");
-    chip.classList.toggle("on", on);
-    chip.textContent = `${folderDisplayName(folder)} (${folder.count})`;
-    chip.addEventListener("click", () => {
-      const next = chip.getAttribute("aria-pressed") !== "true";
-      chip.setAttribute("aria-pressed", next ? "true" : "false");
-      chip.classList.toggle("on", next);
-      rotationQueue.edit({ [`folder:${folder.name}`]: next }, { delayMs: 0 });
-    });
-    els.artFolderChips.append(chip);
+  const row = frameRow(frame);
+  const many = frameIds().length > 1 && !controlLegacy();
+  els.frameArtH.textContent = `${row.label} art`;
+  els.frameArtNote.textContent = many
+    ? `Each frame rotates its own folders. Changes apply to ${row.label} only.`
+    : "Choose which folders rotate and how often.";
+
+  if (state.frameArtShown !== frame) {
+    // Another frame's group: its own save status, Retry and error, not the last one's.
+    state.frameArtShown = frame;
+    const queue = frameArtQueue(frame);
+    const queueState = frameArtStates.get(frame) || "idle";
+    showSaveStatus("rotation", queueState === "saved" && frameArtRefused.has(frame) ? "idle" : queueState, () => queue.retry());
+    const message = frameArtErrors.get(frame);
+    if (message) {
+      showFieldError(els.frameArtError, message);
+    } else {
+      clearFieldError(els.frameArtError);
+    }
   }
+
+  const chips = folderChips(index, control, frame).map((chip) => ({ ...chip, on: view[`folder:${chip.name}`] === true }));
+  const enabled = new Set(chips.filter((chip) => chip.on).map((chip) => chip.name));
+  const summary = rotationSummary(index, { foldersEnabled: [...enabled] });
+  els.artRotationSummary.textContent = summary.text;
+  els.artRotationSummary.classList.toggle("empty", summary.empty);
+
+  // Patched in place, never rebuilt, so the button that has focus keeps it.
+  patchToggles(
+    els.artFolderChips,
+    chips.map((chip) => ({ key: chip.name, label: chip.label, on: chip.on })),
+    "chip",
+    (key) => editFrameArt({ [`folder:${key}`]: !(frameArtView.get(state.selectedFrame) || {})[`folder:${key}`] })
+  );
+  patchToggles(
+    els.artInterval,
+    intervalSegments(view.rotate_minutes).map((seg) => ({ key: String(seg.minutes), label: seg.label, on: seg.on })),
+    "seg-btn",
+    (key) => editFrameArt({ rotate_minutes: Number(key) })
+  );
+}
+
+// Keep a row of toggle buttons in step with `items` ({ key, label, on }) by
+// updating the buttons that exist, adding the missing ones and removing the
+// extra ones; a button is never replaced, so focus and hover survive a tap.
+function patchToggles(container, items, className, onToggle) {
+  const existing = new Map([...container.children].map((el) => [el.dataset.key, el]));
+  let previous = null;
+  for (const item of items) {
+    let el = existing.get(item.key);
+    if (!el) {
+      el = document.createElement("button");
+      el.type = "button";
+      el.className = className;
+      el.dataset.key = item.key;
+      el.addEventListener("click", () => onToggle(el.dataset.key));
+    }
+    existing.delete(item.key);
+    el.setAttribute("aria-pressed", item.on ? "true" : "false");
+    el.classList.toggle("on", item.on);
+    if (el.textContent !== item.label) {
+      el.textContent = item.label;
+    }
+    const expected = previous ? previous.nextElementSibling : container.firstElementChild;
+    if (el !== expected) {
+      container.insertBefore(el, expected);
+    }
+    previous = el;
+  }
+  for (const extra of existing.values()) {
+    extra.remove();
+  }
+}
+
+// Make the Gallery's view match the hash: Gallery home, or one folder's grid
+// (#gallery/folder/<name>). A folder that is not in the library falls back to
+// home so a stale link never shows an empty grid. A piece hash (the viewer)
+// leaves the filter as it was, so Back lands on the same grid.
+function syncGalleryFolder() {
+  const route = state.screen === "gallery" ? galleryRoute(window.location.hash, state.artFilter) : { kind: "home" };
+  if (route.kind === "piece") {
+    // The viewer is open: the folder and page stay as they were, so Back lands on them.
+    return;
+  }
+  let folder = route.kind === "folder" ? route.name : null;
+  if (folder !== null && state.artIndex && !state.artIndex.folders.some((f) => f.name === folder)) {
+    history.replaceState(null, "", "#gallery");
+    folder = null;
+  }
+  if (folder === state.galleryFolder) {
+    return;
+  }
+  const entering = state.galleryFolder === null;
+  state.galleryFolder = folder;
+  if (folder !== null) {
+    if (route.reset) {
+      state.artFilter = folder;
+      state.libPage = 0;
+    }
+    // A folder the page already holds (Back from the viewer, Show in library)
+    // keeps its page; opening it from Gallery home starts at the top.
+    if (entering) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
+  renderLibraryGrid();
+  renderFolderHeader();
+  updateSections();
+}
+
+function renderFolderHeader() {
+  const index = state.artIndex;
+  const folder = index && state.galleryFolder !== null ? index.folders.find((f) => f.name === state.galleryFolder) : null;
+  if (!folder) {
+    return;
+  }
+  els.folderTitle.textContent = folderDisplayName(folder);
+  const ids = folderRotatingFrames(folder, frameIds());
+  els.folderRotating.textContent = rotatingLabel(ids.map((id) => frameRow(id).label));
+}
+
+// Gallery home: one card per frame (its picture, title, rotating folders and a
+// way to its settings), then the folders with the frames that rotate each. The
+// frame pictures come from the mirrors the Frame tab already reads, and the
+// titles from each frame's art history; nothing here has a timer of its own.
+function renderGalleryHome() {
+  const index = state.artIndex;
+  const control = state.artControl;
+  if (!index || !control) {
+    return;
+  }
+  const rows = frameList(state.frameControl, state.mirrors);
+  const ids = rows.map((row) => row.id);
+  const legacy = controlLegacy();
+  const now = Date.now();
+
+  els.galleryFrames.hidden = rows.length === 0;
+  const cards = rows.map((row) => {
+    const meta = state.mirrors[row.id] ?? null;
+    const urls = frameUrls(row.id, legacy);
+    const mirror = mirrorState(meta, now);
+    const caption = mirrorCaption(meta);
+    const art = effectiveArt(control, row.id);
+    const view = nowView({
+      isArt: caption.isArt,
+      caption: caption.caption,
+      current: state.frameNow[row.id] ?? null,
+      rotateMinutes: art.rotateMinutes,
+      updatedAt: meta && typeof meta.updated_at === "string" ? meta.updated_at : null,
+      nowMs: now,
+    });
+    const image = mirror.visible && urls ? `${urls.image}?v=${encodeURIComponent(meta && meta.updated_at ? meta.updated_at : mirror.updatedLabel)}` : null;
+    const folders = index.folders.filter((f) => art.foldersEnabled.includes(f.name));
+    return { row, image, view, folders };
+  });
+  patchKeyed(els.galleryFrameList, cards, {
+    key: (card) => card.row.id,
+    sig: (card) => JSON.stringify([card.row.label, card.row.offline, card.image, card.view, card.folders.map((f) => [f.name, folderDisplayName(f)])]),
+    create: (card) => galleryFrameCard(card),
+  });
+
+  const folderRows = index.folders.map((folder) => ({
+    folder,
+    frames: folderRotatingFrames(folder, ids).map((id) => frameRow(id).label),
+  }));
+  els.galleryFolders.hidden = false;
+  patchKeyed(els.galleryFolderList, folderRows, {
+    key: (item) => item.folder.name,
+    sig: (item) => JSON.stringify([folderDisplayName(item.folder), item.folder.count, item.frames]),
+    create: (item) => galleryFolderRow(item),
+  });
+  renderFolderHeader();
+}
+
+// A small stroke icon for the Gallery buttons (the page's tab icons are inline
+// SVG in index.html; these two are built in code).
+function strokeIcon(d) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "g-icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
+function galleryFrameCard({ row, image, view, folders }) {
+  const li = document.createElement("li");
+  li.className = "g-frame";
+  li.dataset.frame = row.id;
+
+  const art = document.createElement("div");
+  art.className = "g-art";
+  if (image) {
+    const img = document.createElement("img");
+    img.alt = `What ${row.label} is showing now`;
+    img.src = image;
+    art.append(img);
+  } else {
+    art.classList.add("is-offline");
+    art.textContent = "Not responding";
+  }
+
+  const body = document.createElement("div");
+  body.className = "g-body";
+  const name = document.createElement("h3");
+  name.className = "g-name";
+  name.textContent = row.label;
+  body.append(name);
+  if (view.title || view.sub) {
+    const now = document.createElement("div");
+    now.className = "g-now";
+    if (view.title) {
+      now.append(document.createTextNode(view.title));
+    }
+    if (view.sub) {
+      const sub = document.createElement("div");
+      sub.className = "g-sub";
+      sub.textContent = view.sub;
+      now.append(sub);
+    }
+    body.append(now);
+  }
+  const label = document.createElement("div");
+  label.className = "g-label";
+  label.textContent = "Rotating";
+  body.append(label);
+  const pills = document.createElement("div");
+  pills.className = "g-pills";
+  if (folders.length === 0) {
+    const none = document.createElement("span");
+    none.className = "g-sub";
+    none.textContent = "No folders";
+    pills.append(none);
+  }
+  for (const folder of folders) {
+    const pill = document.createElement("a");
+    pill.className = "g-pill g-pill-link";
+    pill.href = galleryFolderHash(folder.name);
+    pill.textContent = folderDisplayName(folder);
+    pills.append(pill);
+  }
+  body.append(pills);
+  const edit = document.createElement("a");
+  edit.className = "btn btn-ghost btn-small g-edit";
+  edit.href = `#frame/${row.id}`;
+  edit.append(strokeIcon("M4 20h4L19 9l-4-4L4 16z"), document.createTextNode("Folders and timing"));
+  body.append(edit);
+
+  li.append(art, body);
+  return li;
+}
+
+function galleryFolderRow({ folder, frames }) {
+  const li = document.createElement("li");
+  const link = document.createElement("a");
+  link.className = "g-folder";
+  link.href = galleryFolderHash(folder.name);
+  const name = document.createElement("span");
+  name.className = "g-folder-name";
+  name.append(strokeIcon("M3 7h6l2 2h10v10H3z"), document.createTextNode(folderDisplayName(folder)));
+  const meta = document.createElement("span");
+  meta.className = "g-folder-meta";
+  const count = document.createElement("span");
+  count.className = "g-sub";
+  count.textContent = `${folder.count} ${folder.count === 1 ? "picture" : "pictures"}`;
+  meta.append(count);
+  for (const label of frames) {
+    const pill = document.createElement("span");
+    pill.className = "g-pill";
+    pill.textContent = label;
+    meta.append(pill);
+  }
+  link.append(name, meta);
+  li.append(link);
+  return li;
 }
 
 function renderLibraryGrid() {
@@ -3131,7 +3472,8 @@ function showInLibrary(current) {
   // actually changes, scroll on the next hashchange (after showScreen); when we
   // are already on #gallery, no hashchange fires, so scroll now.
   const target = piece ? piece.id : null;
-  if (window.location.hash === "#gallery") {
+  const folderHash = piece ? galleryFolderHash(piece.folder) : "#gallery";
+  if (window.location.hash === folderHash) {
     scrollToPiece(target);
   } else {
     window.addEventListener(
@@ -3139,7 +3481,7 @@ function showInLibrary(current) {
       () => scrollToPiece(target),
       { once: true },
     );
-    window.location.hash = "#gallery";
+    window.location.hash = folderHash;
   }
 }
 
@@ -3700,7 +4042,7 @@ async function postApi(path, body) {
     const response = await fetch(url, init);
     if (!response.ok) {
       const data = safeJsonParse(await response.text());
-      return { ok: false, error: (data && data.error) || `Request failed (${response.status}).` };
+      return { ok: false, status: response.status, error: (data && data.error) || `Request failed (${response.status}).` };
     }
     return { ok: true, data: safeJsonParse(await response.text()) };
   } catch (err) {
@@ -3973,10 +4315,13 @@ function updateSections() {
   // Keep showing needs a frame to pin and the frame-control document.
   els.pin.hidden = !frameVisible || !frameControlVisible;
 
-  els.library.hidden = !managerActive;
-  els.rotation.hidden = !managerActive;
-  els.upload.hidden = !managerActive;
-  els.trash.hidden = !managerActive;
+  // Gallery home (frames, folders, upload, trash) or one folder's grid.
+  const folderView = managerActive && state.galleryFolder !== null;
+  els.library.hidden = !folderView;
+  els.galleryHome.hidden = !managerActive || folderView;
+  els.upload.hidden = !managerActive || folderView;
+  els.trash.hidden = !managerActive || folderView;
+  els.rotation.hidden = els.rotation.hidden || !managerActive;
 
   els.artHistorySection.hidden = state.artHistory.length === 0;
 }
