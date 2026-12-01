@@ -381,6 +381,7 @@ class Session:
     ) -> None:
         self._sock = sock
         self._on_alive = on_alive
+        self._alive_enabled = False  # set once the subscription is confirmed: a refused login is no proof of life
         self._parser = Parser()
         self._ping_every = ping_every
         self._silence_limit = silence_limit
@@ -422,7 +423,7 @@ class Session:
             # Only a completed packet proves the printer is there: a peer that trickles
             # the bytes of a packet that never finishes must not keep the link "alive".
             self._last_rx = self._clock()
-            if self._on_alive is not None:
+            if self._on_alive is not None and self._alive_enabled:
                 self._on_alive()
         return packets
 
@@ -451,6 +452,8 @@ class Session:
         ack = self._expect(Connack, deadline)
         if ack.code != 0:
             self.close(quiet=True)
+            if ack.code in (4, 5):  # bad user name or password, not authorised
+                raise MqttError("the printer refused the connection (check the access code)")
             raise MqttError("the printer refused the connection")
         self._send(build_subscribe(1, topic))
         sub = self._expect(Suback, deadline)
@@ -459,6 +462,9 @@ class Session:
             raise MqttError("the printer refused the subscription")
         self._last_rx = self._clock()
         self._last_ping = self._last_rx
+        self._alive_enabled = True
+        if self._on_alive is not None:
+            self._on_alive()  # the confirmed subscription is the first proof of life
 
     def next_message(self, timeout: float) -> Optional[Publish]:
         """The next message within ``timeout`` seconds, or None. Keeps the link alive."""

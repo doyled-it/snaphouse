@@ -273,20 +273,6 @@ def test_role_restarts_the_service_when_the_printer_modules_change():
     assert {"bambu.py", "mqttmini.py"} <= set(flat)
 
 
-def test_role_keeps_the_printer_secret_files_private_when_they_exist():
-    stats = _find("stat")
-    assert stats, "the role must look for the printer files"
-    looked = [i for t in stats for i in (t.get("loop") or [])]
-    assert {"printer.json", "printer-cert.sha256", "printer-state.json"} <= set(looked)
-    fixes = [t for t in _find("file") if "printer_files" in str(t.get("loop", ""))]
-    assert fixes
-    args = _module(fixes[0])[1]
-    assert args["mode"] == "0600" and args["owner"] == "boards"
-    assert "exists" in str(fixes[0].get("when"))
-    # Absent files are never created by the role (setup creates them).
-    assert "state" not in args or args["state"] == "file"
-
-
 def test_unit_does_not_filter_the_lan_so_the_reader_can_reach_the_printer():
     unit = _render(UNIT_TEMPLATE)
     code = _code(unit)
@@ -321,25 +307,74 @@ def test_cross_repo_contract_documents_the_printer_block():
         assert needle in text
 
 
-def test_no_task_touching_the_service_owned_directories_follows_links():
-    """The boards user owns these directories and can plant a symlink in them, so a root
-    task must never follow one (it would chown or chmod an arbitrary file)."""
-    watched = ("/var/lib/snaphouse/boards", "/var/lib/snaphouse/public/boards")
-    checked = 0
-    for task in _tasks():
+WATCHED = ("/var/lib/snaphouse/boards", "/var/lib/snaphouse/public/boards")
+SAFE_MODULES = (".file", ".copy", ".template", ".stat")
+OTHER_WRITERS = ("command", "shell", "raw", "script", "lineinfile", "replace", "blockinfile", "unarchive",
+                 "get_url", "acl", "synchronize", "git", "assemble", "ini_file", "cron")
+
+
+def scan_secret_path_tasks(tasks):
+    """Problems with tasks that touch the service-owned directories (the boards user owns
+    them and can plant symlinks, so root must never follow one or run a free-form command
+    there). Works on the whole task text, so a path inside a command, a loop or a variable
+    name is caught too."""
+    problems, checked = [], 0
+    for task in tasks:
         module, args = _module(task)
-        if not module.endswith((".file", ".copy", ".template", ".stat")):
+        text = yaml.dump(task)
+        if "recurse" in text:
+            problems.append(f"{task.get('name')}: recurse is not allowed")
+        touches = any(w in text for w in WATCHED) or "boards_dir" in text or "boards_state" in text
+        if module.rsplit(".", 1)[-1] in OTHER_WRITERS and (
+                touches or any(w in text for w in ("chown", "chmod", "setfacl"))):
+            problems.append(f"{task.get('name')}: {module} must not touch the service-owned paths")
             continue
-        target = str(args.get("path") or args.get("dest") or "")
-        if not any(target.startswith(w) for w in watched):
+        if not touches:
             continue
         checked += 1
-        assert args.get("follow") is False, f"{task.get('name')} must set follow: false"
-    assert checked >= 4  # the two directories and the printer files, so the scan is not vacuous
+        if module.endswith(".user"):
+            # The service account names the directory as its home but must never create or move it.
+            if args.get("create_home") is not False or args.get("move_home"):
+                problems.append(f"{task.get('name')}: the user module must set create_home: false")
+        elif not module.endswith(SAFE_MODULES):
+            problems.append(f"{task.get('name')}: {module} is not allowed on the service-owned paths")
+        elif args.get("follow") is not False:
+            problems.append(f"{task.get('name')}: must set follow: false")
+    return problems, checked
 
 
-def test_the_printer_file_task_skips_symlinks_and_is_scoped_to_files_that_exist():
-    task = [t for t in _find("file") if "printer_files" in str(t.get("loop", ""))][0]
-    when = str(task.get("when"))
-    assert "exists" in when and "islnk" in when
-    assert _module(task)[1]["follow"] is False
+def test_no_task_touching_the_service_owned_directories_follows_links_or_runs_free_form():
+    problems, checked = scan_secret_path_tasks(_tasks())
+    assert problems == []
+    assert checked >= 3  # the two directories and the account, so the scan is not vacuous
+
+
+def test_the_scan_catches_the_mutations_a_reviewer_tried():
+    def task(**kw):
+        return {"name": "x", **kw}
+
+    bad = [
+        task(**{"ansible.builtin.command": "chown -R boards /var/lib/snaphouse/boards"}),
+        task(**{"ansible.builtin.shell": "chmod 600 /var/lib/snaphouse/public/boards/x"}),
+        task(**{"ansible.builtin.command": "setfacl -m u:a:r /srv/x"}),
+        task(**{"ansible.builtin.lineinfile": {"path": "/var/lib/snaphouse/boards/printer.json", "line": "x"}}),
+        task(**{"ansible.builtin.file": {"path": "{{ boards_dir }}/x", "mode": "0600"}}),
+        task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory"}}),
+        task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory",
+                                          "follow": False, "recurse": True}}),
+        task(**{"ansible.builtin.unarchive": {"src": "a.tgz", "dest": "/var/lib/snaphouse/boards"}}),
+    ]
+    for t in bad:
+        problems, _ = scan_secret_path_tasks([t])
+        assert problems, t
+    good = task(**{"ansible.builtin.file": {"path": "/var/lib/snaphouse/boards", "state": "directory",
+                                             "follow": False}})
+    assert scan_secret_path_tasks([good]) == ([], 1)
+
+
+def test_root_never_touches_the_printer_files_in_the_service_owned_directory():
+    # The service writes them 0600 from the first byte, the CLI applies the owner through
+    # fchown and load_config refuses an unsafe mode, so a root task here adds only a race.
+    text = (ROLE / "tasks/main.yml").read_text()
+    for name in ("printer.json", "printer-cert.sha256", "printer-state.json"):
+        assert name not in _code(text)

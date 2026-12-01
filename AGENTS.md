@@ -1299,21 +1299,27 @@ in 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7 or fe80::/10 (`lan_address_
   job name) keeps them and the last `gcode_state`, so the nightly reboot does not blank the block: a persisted
   Finished or Failed shows at once, a persisted IDLE shows idle at once (unless progress deltas say a print
   began while the hub was down, then it is unknown), and a persisted RUNNING, PREPARE or PAUSE shows printing
-  or paused only once an `mc_percent` or `mc_remaining_time` delta arrives after the restart. Before any of
-  that, `data` is null.
+  or paused only once a delta that can only belong to a print (`mc_percent` 1 to 99, or `mc_remaining_time`
+  above 0; a settling 100 percent or 0 minutes does not count) arrives after the restart. The same test lets a
+  print that began while the hub was down replace a persisted Finished or Failed. A restored idle or printing
+  state whose saved time (refreshed every 5 minutes while the link is up) is over a day old is unknown until a
+  live report; Finished and Failed are kept however old. Before any of that, `data` is null.
 - **Online and as_of.** `online` means the link is alive, not that a report came lately: an idle printer sends
   no reports for hours. Any completed packet (a report or a PINGRESP, answered every 30 s) is a heartbeat;
   `online` is true while the last one is under 120 s old (30 s after the link drops, so a quick reconnect does
   not flap), and the block's `as_of` is the last heartbeat (republished at most once a minute), so a printer
   that is switched off drops the link, reads `online: false` and goes stale after `stale_after_s`. Bytes of a
-  packet that never completes do not count.
+  packet that never completes do not count, and neither does a refused login: the CONNACK is read before the
+  subscription is confirmed, so only a confirmed session produces heartbeats. A refused login logs and prints
+  "the printer refused the connection (check the access code)" (never the code).
 - **Urgent.** A move into FAILED, or a first nonzero `print_error` while printing, sets `urgent:
   "print_failed"` for 10 minutes. `print_error` 50348044 (`PRINT_ERROR_CANCELLED`, "task cancelled") is the
   owner's own cancel: the state still reads `failed`, but it is never urgent (confirm on a real printer).
 - **Service.** `snaphouse-boards` starts the reader in a thread when `printer.json` exists and stops it when it
   goes; absent means `printer.data: null` and no log noise. The block is republished when a shown value changes
   (percent in 1 percent steps) and its `as_of` moves at most once a minute otherwise; a changed
-  `printer.json` (mtime or inode) restarts the reader, so `setup` takes effect without a service restart. A reader failure never
+  `printer.json` (mtime or inode) restarts the reader, so `setup` takes effect without a service restart (the old
+  thread is waited for first, so two readers never write the pin and state together). A reader failure never
   touches the calendar or other blocks. The unit sets no IP filter (systemd cannot filter by port); the port
   and address rules are enforced in code.
 - **CLI** (`snaphouse printer`, root, on the hub): `setup` (refuses without a terminal, because getpass would
@@ -1322,8 +1328,11 @@ in 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7 or fe80::/10 (`lan_address_
   percent, minutes left, whether the certificate was pinned, and `data flowing (the printer's mode was not
   changed)` or `no data received`), `forget-cert`, `status`. Root never changes ownership by path inside the
   service-owned directory (the service user could swap a symlink in): files are created 0600 and `fchown`ed on
-  the open descriptor (`write_private`), the pin is read with `O_NOFOLLOW`, and the role's tasks on those
-  directories and files all set `follow: false` (a test scans for it). Hidden prompts go through an injectable `getpass` in tests.
+  the open descriptor (`write_private`), the config and the pin are opened with `O_NOFOLLOW | O_NONBLOCK` and
+  must be regular files (a FIFO planted there cannot hang a root command). The role has no task on the printer
+  files at all, and every task that names the two service-owned directories is a `file`, `stat`, `copy` or
+  `template` with `follow: false` (or the account with `create_home: false`); a test scans the whole task text,
+  so a `command`, `shell`, `lineinfile`, `recurse` or a path in a variable fails it. Hidden prompts go through an injectable `getpass` in tests.
 - **Verify.** `board_data.sh` also checks, when `printer.json` exists, that the files are private and the
   document carries a printer block. It never checks the block's age: a quiet printer must not fail an update.
 

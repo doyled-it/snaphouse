@@ -156,6 +156,7 @@ class BoardsService:
         self._reader_factory = reader_factory or (lambda state_dir: bambu.PrinterReader(state_dir))
         self._reader = None
         self._printer_stamp: Optional[tuple] = None
+        self._retiring = None  # a stopped reader whose thread is still winding down
         self._printer_pub: Optional[tuple] = None
         self._ensure_state_dir()
         self._load()
@@ -367,13 +368,22 @@ class BoardsService:
 
     def _sync_printer(self) -> None:
         """Start the reader when printer.json appears and stop it when it goes away."""
+        if self._retiring is not None:
+            if getattr(self._retiring, "alive", lambda: False)():
+                return  # never run two readers at once: they would both write the pin and state
+            self._retiring = None
         configured = bambu.printer_configured(self._state_dir)
         stamp = bambu.printer_stamp(self._state_dir)
         if configured and self._reader is not None and stamp != self._printer_stamp:
             # `setup` replaced the settings (a new address, serial or code): connect afresh.
+            old = self._reader
             self.stop()
+            if old is not None and getattr(old, "alive", lambda: False)():
+                self._retiring = old
             self._printer_pub = None
             _log.info("printer settings changed, restarting the reader")
+            if self._retiring is not None:
+                return
         if configured and self._reader is None:
             try:
                 reader = self._reader_factory(self._state_dir)

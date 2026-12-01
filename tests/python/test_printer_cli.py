@@ -314,6 +314,7 @@ def test_probe_connection_refused_by_the_printer(tmp_path, certs):
     with FakeBroker(*certs["a"], connack_code=5, hold_s=1) as broker:
         code, out = probe(tmp_path, broker, wait_s=2)
     assert code == 1 and "no data received" in out
+    assert "the printer refused the connection (check the access code)" in out
     secrets_absent(out)
 
 

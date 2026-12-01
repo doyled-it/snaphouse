@@ -559,12 +559,19 @@ class FakeReader:
         self.stopped = 0
         self.snap = (None, None)
         self.boom = False
+        self.running = False
+        self.linger = False  # True: the thread outlasts stop(), as one stuck in a connect would
 
     def start(self):
         self.started += 1
+        self.running = True
 
     def stop(self):
         self.stopped += 1
+        self.running = self.linger
+
+    def alive(self):
+        return self.running
 
     def snapshot(self):
         if self.boom:
@@ -702,3 +709,20 @@ def test_changing_printer_json_restarts_the_reader(env):
     os.utime(path, ns=(1, 2))
     svc.tick()
     assert made[0].stopped == 1 and len(made) == 2 and made[1].started == 1
+
+
+def test_a_replaced_config_waits_for_the_old_reader_thread_before_starting_the_next(env):
+    configure_printer(env)
+    svc, made = printer_env(env)
+    svc.tick()
+    made[0].linger = True
+    path = env.state / "printer.json"
+    path.write_text('{"host": "changed"}')
+    os.utime(path, ns=(1, 2))
+    svc.tick()  # stop() was called, but the old thread is still in its connect
+    assert made[0].stopped == 1 and len(made) == 1
+    svc.tick()
+    assert len(made) == 1  # still waiting: two readers never run at once
+    made[0].running = False
+    svc.tick()
+    assert len(made) == 2 and made[1].started == 1

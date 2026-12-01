@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import tempfile
 import threading
 import time
@@ -54,6 +55,8 @@ STATE_NAME = "printer-state.json"
 ALIVE_WINDOW_S = 120      # online while a packet (a report or a PINGRESP) arrived this recently
 DROPPED_GRACE_S = 30      # a dropped link reads online this long, so a quick reconnect does not flap
 FIELDS_SEEN_MAX = 256
+SEED_MAX_AGE_S = 86400    # a restored idle or printing state older than this is unknown until a live report
+SAVE_EVERY_S = 300        # while the link is up, refresh the saved time at most this often
 #: ``print_error`` a Bambu sets when the owner cancels a print (0x0300400C, "task cancelled").
 #: A cancel ends in FAILED, but it is not a failure to alert on.
 PRINT_ERROR_CANCELLED = 50348044
@@ -148,13 +151,16 @@ def load_config(state_dir: Path) -> Optional[PrinterConfig]:
     except OSError:
         return None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        # O_NONBLOCK so a FIFO planted by the service user cannot hang a root command or the reader.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError:
         raise ConfigError("unreadable") from None
     try:
         file_stat = os.fstat(fd)
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise ConfigError("unreadable")
         if file_stat.st_mode & 0o177:
             raise ConfigError("file-mode")
         if dir_stat.st_mode & 0o077:
@@ -214,10 +220,12 @@ class PinMismatch(Exception):
 def _read_nofollow(path: Path, limit: int = 256) -> Optional[str]:
     """The text of a regular file, never following a symlink; None when it is not readable."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
     except OSError:
         return None
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
         return os.read(fd, limit).decode("ascii")
     except (OSError, UnicodeDecodeError):
         return None
@@ -366,6 +374,7 @@ class StateStore:
             "failed_at": _parse_z(doc.get("failed_at")),
             "urgent_until": _parse_z(doc.get("urgent_until")),
             "last_state": doc.get("last_state") if doc.get("last_state") in KNOWN_STATES else None,
+            "saved_at": _parse_z(doc.get("saved_at")),
         }
         if sticky == "finished" and out["finished_at"] is None:
             return {}
@@ -406,18 +415,30 @@ class PrinterState:
         self._failed_at: Optional[datetime] = None
         self._urgent_until: Optional[datetime] = None
         self._last_state: Optional[str] = None
+        self._saved_at: Optional[datetime] = None
         if store is not None:
             kept = store.load()
             if kept:
                 self._sticky = kept["sticky"]
                 self._finished_at, self._failed_at = kept["finished_at"], kept["failed_at"]
                 self._urgent_until, self._last_state = kept["urgent_until"], kept["last_state"]
+                self._saved_at = kept["saved_at"]
 
     # -- merging ---------------------------------------------------------- #
 
     def heartbeat(self, now: datetime) -> None:
         """A packet arrived (a report or a PINGRESP): the printer is there."""
         self.alive_at = now
+        self._maybe_save(now)
+
+    def _maybe_save(self, now: datetime) -> None:
+        """Keep the saved time fresh while the link is up (at most every few minutes), so a
+        restart can tell a recent idle state from one that is days old."""
+        if self._store is None or self._last_state is None:
+            return
+        if self._saved_at is None or (now - self._saved_at).total_seconds() >= SAVE_EVERY_S:
+            self._saved_at = now
+            self._store.save(self._persisted())
 
     def set_connected(self, connected: bool) -> None:
         self._connected = bool(connected)
@@ -440,7 +461,7 @@ class PrinterState:
                 break
             if isinstance(key, str) and len(key) <= 64:
                 self.fields_seen.add(key)
-        before = self._persisted()
+        before = self._persisted_core()
         raw = report.get("gcode_state")
         if isinstance(raw, str) and raw in KNOWN_STATES:
             self._enter(raw, now)
@@ -463,13 +484,22 @@ class PrinterState:
             if value is not None:
                 self._print_error = value
         self._error_urgency(now)
-        if self._persisted() != before and self._store is not None:
+        if self._persisted_core() != before and self._store is not None:
+            self._saved_at = now
             self._store.save(self._persisted())
+        else:
+            self._maybe_save(now)
         return True
+
+    def _persisted_core(self) -> dict:
+        core = self._persisted()
+        core.pop("saved_at", None)
+        return core
 
     def _persisted(self) -> dict:
         return {"sticky": self._sticky, "finished_at": self._finished_at, "failed_at": self._failed_at,
-                "urgent_until": self._urgent_until, "last_state": self._last_state}
+                "urgent_until": self._urgent_until, "last_state": self._last_state,
+                "saved_at": self._saved_at}
 
     def _enter(self, raw: str, now: datetime) -> None:
         prior = self._raw if self._raw is not None else self._last_state
@@ -506,26 +536,34 @@ class PrinterState:
 
     # -- output ----------------------------------------------------------- #
 
-    def _effective(self) -> Optional[str]:
+    def _shows_print(self) -> bool:
+        """Progress deltas that can only come from a print under way (not a settling 100 percent)."""
+        return self._progress_seen and (
+            (self._percent is not None and 0 < self._percent < 100) or bool(self._minutes))
+
+    def _effective(self, now: datetime) -> Optional[str]:
         if self._raw in PRINTING:
             return PRINTING[self._raw]
+        if self._raw is None and self._sticky and self._shows_print():
+            return "printing"  # a print began while the hub was down: yield to it
         if self._sticky:
             return self._sticky
         if self._raw == "IDLE":
             return "idle"
         if self._raw is None:
             # Just restarted: show what was last known, but only as far as it can be trusted.
+            old = self._saved_at is not None and (now - self._saved_at).total_seconds() > SEED_MAX_AGE_S
+            if old:
+                return None
             if self._last_state == "IDLE":
-                started = self._progress_seen and (
-                    (self._percent is not None and 0 < self._percent < 100) or bool(self._minutes))
-                return None if started else "idle"  # a print began while the hub was down
-            if self._last_state in PRINTING and self._progress_seen:
+                return None if self._shows_print() else "idle"  # a print began while the hub was down
+            if self._last_state in PRINTING and self._shows_print():
                 return PRINTING[self._last_state]
         return None
 
     def view(self, now: datetime) -> Optional[dict]:
         """The board's block data, or None while no state is known."""
-        state = self._effective()
+        state = self._effective(now)
         if state is None:
             return None
         live = state in ("printing", "paused")
@@ -603,6 +641,14 @@ class PrinterReader:
         with self._lock:
             return self._state.alive_at, self._state.view(self._now())
 
+    def alive(self) -> bool:
+        """True while the reader thread is still running (it can outlast stop() mid-connect)."""
+        return self._thread is not None and self._thread.is_alive()
+
+    def _drop(self) -> None:
+        with self._lock:
+            self._state.set_connected(False)
+
     def _beat(self) -> None:
         with self._lock:
             self._state.heartbeat(self._now())
@@ -633,14 +679,17 @@ class PrinterReader:
             session, _ = open_session(cfg, self._pin, port=self._port, allow_address=self._allow,
                                       ping_every=self._ping_every, on_alive=self._beat)
         except PinMismatch as exc:
+            self._drop()
             self.status = "pin"
             self._once("pin", logging.ERROR, str(exc))
             return False
         except mqttmini.MqttError as exc:
+            self._drop()
             self.status = "retrying"
             self._once(f"mqtt-{exc}", logging.WARNING, f"printer connection failed: {exc}")
             return False
         except Exception as exc:  # noqa: BLE001 - class name only
+            self._drop()
             self.status = "retrying"
             self._once(f"err-{type(exc).__name__}", logging.ERROR, f"printer reader error={type(exc).__name__}")
             return False

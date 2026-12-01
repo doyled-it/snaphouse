@@ -754,3 +754,158 @@ def test_reader_without_a_config_reports_unconfigured(tmp_path):
     assert reader.run_session() is False
     assert reader.status == "unconfigured"
     assert reader.snapshot() is None or reader.snapshot()[1] is None
+
+
+# --------------------------------------------------------------------------- #
+# round 2: refused login, seeded states, FIFOs, restart overlap
+# --------------------------------------------------------------------------- #
+
+
+@needs_openssl
+def test_a_refused_login_is_never_a_heartbeat_and_says_to_check_the_access_code(tmp_path, certs, caplog):
+    caplog.set_level(logging.DEBUG)
+    state = tmp_path / "boards"
+    write_config(state, host="127.0.0.1")
+    with FakeBroker(*certs["a"], connack_code=5, hold_s=0.5) as broker:
+        reader = bambu.PrinterReader(state, port=broker.port, allow_address=lambda ip: True)
+        assert reader.run_session() is False
+    as_of, data = reader.snapshot()
+    assert as_of is None and data is None
+    assert reader._state.alive_at is None
+    assert reader._state.view(T0) is None
+    logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert "the printer refused the connection (check the access code)" in logs
+    assert CANARY_CODE not in logs and CANARY_SERIAL not in logs
+
+
+@needs_openssl
+def test_a_refused_login_after_a_good_session_does_not_refresh_liveness(tmp_path, certs):
+    state = tmp_path / "boards"
+    write_config(state, host="127.0.0.1")
+    reader = bambu.PrinterReader(state, port=1, allow_address=lambda ip: True)
+    reader._state.merge(rep(gcode_state="IDLE"), T0)
+    reader._state.set_connected(False)
+    with FakeBroker(*certs["a"], connack_code=4, hold_s=0.5) as broker:
+        reader._port = broker.port
+        reader.run_session()
+    assert reader._state.alive_at == T0  # unchanged by the refused CONNACK
+    assert reader._state.view(T0 + timedelta(minutes=10))["online"] is False
+
+
+def test_a_seeded_running_state_ignores_a_stray_finished_looking_delta(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="RUNNING", mc_percent=40), T0)
+    for delta in (rep(mc_percent=100), rep(mc_remaining_time=0), rep(mc_percent=100, mc_remaining_time=0)):
+        b = bambu.PrinterState(bambu.StateStore(path))
+        b.merge(delta, T0 + mins(5))
+        assert b.view(T0 + mins(5)) is None, delta
+    c = bambu.PrinterState(bambu.StateStore(path))
+    c.merge(rep(mc_percent=55), T0 + mins(5))
+    assert c.view(T0 + mins(5))["state"] == "printing"
+
+
+def test_a_seeded_finished_yields_to_a_print_that_started_while_the_hub_was_down(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="FINISH"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    assert b.view(T0 + mins(5))["state"] == "finished"
+    b.merge(rep(mc_percent=100, mc_remaining_time=0), T0 + mins(5))  # a settling report, not a print
+    assert b.view(T0 + mins(5))["state"] == "finished"
+    b.merge(rep(mc_percent=12, mc_remaining_time=95), T0 + mins(6))
+    v = b.view(T0 + mins(6))
+    assert v["state"] == "printing" and v["percent"] == 12 and v["finished_at"] is None
+
+
+def test_a_seeded_failed_yields_to_a_new_print_too(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="FAILED"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    b.merge(rep(mc_remaining_time=40), T0 + mins(6))
+    assert b.view(T0 + mins(6))["state"] == "printing"
+
+
+def test_a_seeded_idle_older_than_a_day_is_unknown_until_a_report(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="IDLE"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    assert b.view(T0 + mins(30))["state"] == "idle"
+    c = bambu.PrinterState(bambu.StateStore(path))
+    assert c.view(T0 + timedelta(hours=25)) is None
+    c.merge(rep(gcode_state="IDLE"), T0 + timedelta(hours=25))
+    assert c.view(T0 + timedelta(hours=25))["state"] == "idle"
+
+
+def test_heartbeats_keep_the_saved_time_fresh_so_a_nightly_reboot_still_trusts_idle(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="IDLE"), T0)
+    for i in range(1, 40):
+        a.heartbeat(T0 + timedelta(hours=i))  # a printer idle for 39 hours
+    b = bambu.PrinterState(bambu.StateStore(path))
+    assert b.view(T0 + timedelta(hours=39, minutes=20))["state"] == "idle"
+
+
+def test_a_finished_state_is_kept_however_old(tmp_path):
+    path = tmp_path / "printer-state.json"
+    a = bambu.PrinterState(bambu.StateStore(path))
+    a.merge(rep(gcode_state="FINISH"), T0)
+    b = bambu.PrinterState(bambu.StateStore(path))
+    assert b.view(T0 + timedelta(days=9))["state"] == "finished"
+
+
+def run_bounded(fn, seconds=5.0):
+    """Run fn in a thread; fail the test rather than hang when it blocks."""
+    import threading
+    result = {}
+
+    def work():
+        try:
+            result["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001
+            result["error"] = exc
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(seconds)
+    assert not t.is_alive(), "blocked (a FIFO was opened for reading without O_NONBLOCK)"
+    if "error" in result:
+        raise result["error"]
+    return result.get("value")
+
+
+def test_a_fifo_for_printer_json_is_refused_without_hanging(tmp_path):
+    state = tmp_path / "s"
+    state.mkdir(mode=0o700)
+    os.mkfifo(state / "printer.json", 0o600)
+    with pytest.raises(bambu.ConfigError) as err:
+        run_bounded(lambda: bambu.load_config(state))
+    assert err.value.code == "unreadable"
+
+
+def test_a_fifo_for_the_pin_is_refused_without_hanging(tmp_path):
+    os.mkfifo(tmp_path / "p", 0o600)
+    with pytest.raises(bambu.PinMismatch) as err:
+        run_bounded(lambda: bambu.CertPin(tmp_path / "p").peek(FP_A))
+    assert "unreadable" in str(err.value)
+
+
+def test_a_directory_for_printer_json_is_refused(tmp_path):
+    state = tmp_path / "s"
+    state.mkdir(mode=0o700)
+    (state / "printer.json").mkdir(mode=0o700)
+    with pytest.raises(bambu.ConfigError):
+        bambu.load_config(state)
+
+
+def test_reader_reports_whether_its_thread_is_still_running(tmp_path):
+    (tmp_path / "boards").mkdir(mode=0o700)
+    reader = bambu.PrinterReader(tmp_path / "boards", sleep_scale=0.01)
+    assert reader.alive() is False
+    reader.start()
+    assert reader.alive() is True
+    reader.stop()
+    assert reader.alive() is False

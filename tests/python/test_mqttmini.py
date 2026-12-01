@@ -422,6 +422,7 @@ def test_a_completed_packet_calls_on_alive_and_refreshes_liveness():
     beats = []
     sock = FakeSock([b"\xd0\x00"], on_timeout=lambda: t.__setitem__(0, t[0] + 1.0))
     session = m.Session(sock, ping_every=1000, silence_limit=50, clock=lambda: t[0], on_alive=lambda: beats.append(1))
+    session._alive_enabled = True  # as after a confirmed subscription
     t[0] = 40.0
     assert session.next_message(0.5) is None
     assert beats == [1] and session._last_rx == 40.0
@@ -433,3 +434,27 @@ def test_pending_messages_are_capped_dropping_the_oldest():
     first = session.next_message(0.5)
     assert len(session._pending) <= m.MAX_PENDING
     assert int(first.payload) >= 200 - m.MAX_PENDING - 1  # the oldest were dropped
+
+
+@needs_openssl
+def test_a_refused_connack_never_calls_on_alive_and_names_the_access_code(certs):
+    beats = []
+    with FakeBroker(*certs["a"], connack_code=5, hold_s=0.5) as broker:
+        sock, deadline = connect(broker)
+        session = m.Session(sock, on_alive=lambda: beats.append(1))
+        with pytest.raises(m.MqttError) as err:
+            session.start(client_id="c", username="bblp", password=SECRET, topic=TOPIC, deadline=deadline)
+    assert beats == []
+    assert str(err.value) == "the printer refused the connection (check the access code)"
+    assert SECRET not in str(err.value)
+
+
+@needs_openssl
+def test_on_alive_fires_once_the_subscription_is_confirmed(certs):
+    beats = []
+    with FakeBroker(*certs["a"], hold_s=0.5) as broker:
+        sock, deadline = connect(broker)
+        session = m.Session(sock, on_alive=lambda: beats.append(1))
+        session.start(client_id="c", username="bblp", password=SECRET, topic=TOPIC, deadline=deadline)
+        session.close()
+    assert beats  # at least the start itself
