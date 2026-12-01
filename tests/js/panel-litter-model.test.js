@@ -1,3 +1,5 @@
+// Event times read the local calendar; pin the zone so the fixed UTC samples are stable.
+process.env.TZ = "UTC";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

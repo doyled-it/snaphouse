@@ -48,6 +48,7 @@ function parseRobot(raw) {
     drawerFull: raw.drawer_full === true,
     litter: whole(raw.litter_percent),
     lastCleanMs: stamp(raw.last_clean),
+    lastSeenMs: stamp(raw.last_seen),
     cyclesToday: whole(raw.cycles_today),
     waitMinutes: whole(raw.wait_minutes),
     nightMode: NIGHT_MODES.includes(light.mode) ? light.mode : null,
@@ -130,11 +131,35 @@ function lastSeenText(doc, now) {
   return `Last seen ${t ? `${t} ago` : "just now"}`;
 }
 
+// The robot's own offline line. Only the robot's last_seen counts here; the hub link
+// time belongs to the link-error line alone. Null last_seen reads just "Offline".
+function offlineSince(robot, now, formatTime) {
+  if (robot.lastSeenMs === null) return "Offline";
+  const when = eventTime(robot.lastSeenMs, now, formatTime);
+  return `Offline since ${when.startsWith("Yesterday") ? `y${when.slice(1)}` : when}`;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// An event's time in the viewer's local time: "14:32" today, "Yesterday 14:32", then
+// "Thu 26 Nov, 00:08". `formatTime` gives the clock text, so the wording stays pure.
+export function eventTime(ms, now, formatTime) {
+  const then = new Date(ms);
+  const today = new Date(now);
+  const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const clock = formatTime(ms);
+  const daysAgo = Math.round((dayStart(today) - dayStart(then)) / (24 * 60 * MIN));
+  if (daysAgo === 0) return clock;
+  if (daysAgo === 1) return `Yesterday ${clock}`;
+  return `${WEEKDAYS[then.getDay()]} ${then.getDate()} ${MONTHS[then.getMonth()]}, ${clock}`;
+}
+
 const TONES = { ready: "ok", cleaning: "busy", cat_detected: "busy", drawer_full: "warn", paused: "warn", fault: "warn" };
 
-function factsLine(robot, formatTime) {
+function factsLine(robot, now, formatTime) {
   const parts = [];
-  if (robot.lastCleanMs !== null) parts.push(`Last clean ${formatTime(robot.lastCleanMs)}`);
+  if (robot.lastCleanMs !== null) parts.push(`Last clean ${eventTime(robot.lastCleanMs, now, formatTime)}`);
   if (robot.cyclesToday !== null) parts.push(`${robot.cyclesToday} ${robot.cyclesToday === 1 ? "cycle" : "cycles"} today`);
   if (robot.waitMinutes !== null) parts.push(`wait ${robot.waitMinutes} min`);
   return parts.join(" · ");
@@ -157,7 +182,7 @@ export function isOffline(doc) {
 }
 
 // What the card shows. `formatTime` turns a timestamp in milliseconds into the
-// clock text ("14:32"), so the rule stays pure.
+// clock text ("14:32"), so the rule stays pure. Event times go through eventTime.
 export function litterView(doc, now, formatTime) {
   const empty = { cats: [], recent: [], controlsEnabled: false };
   if (!doc.signedIn) {
@@ -179,10 +204,10 @@ export function litterView(doc, now, formatTime) {
     tone,
     state: offline ? "offline" : robot.state,
     online: !offline,
-    lastSeen: offline ? lastSeenText(doc, now) : null,
+    lastSeen: offline ? (doc.linkOk ? offlineSince(robot, now, formatTime) : lastSeenText(doc, now)) : null,
     drawer: { pct: robot.drawer, warn: robot.drawerFull || (robot.drawer !== null && robot.drawer >= DRAWER_WARN_PERCENT) },
     litter: { pct: robot.litter },
-    facts: factsLine(robot, formatTime),
+    facts: factsLine(robot, now, formatTime),
     controlsEnabled,
     clean: { disabled: !controlsEnabled || robot.state === "cleaning" },
     reset: { disabled: !controlsEnabled },
@@ -197,10 +222,10 @@ export function litterView(doc, now, formatTime) {
       name: cat.name,
       weight: cat.weightLb === null ? null : cat.weightLb.toFixed(1),
       trend: cat.weights.length >= 2 ? cat.weights.map((w) => w.lb) : null,
-      lastVisit: cat.lastVisitMs === null ? "no visits yet" : `last visit ${formatTime(cat.lastVisitMs)}`,
+      lastVisit: cat.lastVisitMs === null ? "no visits yet" : `last visit ${eventTime(cat.lastVisitMs, now, formatTime)}`,
     })),
     recent: doc.recent.map((entry) => {
-      const when = entry.atMs === null ? "" : `${formatTime(entry.atMs)} `;
+      const when = entry.atMs === null ? "" : `${eventTime(entry.atMs, now, formatTime)} `;
       const who = entry.event === "visit" && entry.cat ? catName.get(entry.cat) : null;
       return who ? `${when}${who} ${entry.label.toLowerCase()}` : `${when}${entry.label}`;
     }),
