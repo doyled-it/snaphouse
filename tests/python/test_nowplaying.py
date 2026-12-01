@@ -997,6 +997,46 @@ def test_within_hold_track_carries_controllable():
     assert air.now_playing_doc(dt(1))["track"]["controllable"] is False
 
 
+def _server_with_bt_props(house_props, bt_props, *, bluetooth="idle"):
+    out = server(house_props, airplay="idle", bluetooth=bluetooth)
+    for stream in out["streams"]:
+        if stream["id"] == "Bluetooth":
+            stream["properties"] = bt_props
+    return out
+
+
+def test_pause_keeps_controllable_when_house_switches_to_airplay():
+    # Issue #225: when Bluetooth goes idle on a pause, snapserver's House meta
+    # stream switches to AirPlay and reports its canControl false, but the phone's
+    # player is still there and the Bluetooth stream itself still says so.
+    tracker = Tracker("House", [], hold_s=600)
+    playing = _bt_props(position=0.0)
+    tracker.on_server(_server_with_bt_props(playing, playing, bluetooth="playing"), dt(0))
+    airplay_idle = {"playbackStatus": "stopped", "canControl": False}
+    paused = _bt_props(status="paused", position=5.0)
+    tracker.on_server(_server_with_bt_props(airplay_idle, paused), dt(10))
+    doc = tracker.now_playing_doc(dt(11))
+    assert doc["track"]["source"] == "bluetooth"
+    assert doc["track"]["status"] == "paused"
+    assert doc["track"]["controllable"] is True
+    # The same through notifications: House flips to AirPlay's, then Bluetooth's own.
+    tracker.on_properties("House", airplay_idle, dt(12))
+    assert tracker.now_playing_doc(dt(12))["track"]["controllable"] is True
+
+
+def test_controllable_clears_when_the_bluetooth_player_goes_away():
+    tracker = Tracker("House", [], hold_s=600)
+    playing = _bt_props(position=0.0)
+    tracker.on_server(_server_with_bt_props(playing, playing, bluetooth="playing"), dt(0))
+    airplay_idle = {"playbackStatus": "stopped", "canControl": False}
+    tracker.on_server(
+        _server_with_bt_props(airplay_idle, _bt_props(status="paused", position=5.0)), dt(10)
+    )
+    gone = _bt_props(status="paused", position=5.0, control=False)
+    tracker.on_properties("Bluetooth", gone, dt(20))
+    assert tracker.now_playing_doc(dt(21))["track"]["controllable"] is False
+
+
 def test_resume_play_returns_the_track():
     tracker = _paused_bluetooth()
     tracker.tick(dt(900))
