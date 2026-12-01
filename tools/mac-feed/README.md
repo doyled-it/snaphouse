@@ -35,15 +35,26 @@ tools/mac-feed/install.sh
 It asks for the hub address (default `http://house.local`), the feed secret (hidden), the gantry
 address (default `http://127.0.0.1:7420`) and the gantry token (hidden). It saves them in
 `~/Library/Application Support/snaphouse-mac-feed/config.json` (readable only by you), installs
-`~/Library/LaunchAgents/local.snaphouse.mac-feed.plist` and loads it. Run it again any time to change
-the settings. The plist holds paths only, never a secret.
+`~/Library/LaunchAgents/local.snaphouse.mac-feed.plist` and loads it. The job runs from a private copy,
+`~/Library/Application Support/snaphouse-mac-feed/macfeed.py`, so moving or deleting the checkout does not
+affect it. To update the job after pulling a newer checkout, run `install.sh` again (answer `y` to keep the
+saved config). The plist holds paths only, never a secret. Run it in a Terminal on the Mac itself (logged in
+at the screen), not over ssh. It uses `/usr/bin/python3` when that is 3.9 or newer, otherwise the first
+`python3` on your PATH that is, and refuses a python inside the checkout or a venv.
+
+To change the hub address, gantry address, secret or token (for example after `snaphouse feed rotate`),
+run `install.sh` again and answer `n` at "Keep it?", then type the new values.
+
+A gantry address other than `localhost` or `127.0.0.1` must be listed in gantry's `GANTRY_ALLOWED_HOSTS`, or
+gantry answers 421 (logged as `gantry status=421`). Plain `http` is accepted only for the home network
+(`.local`, a single-word name, or a private or loopback address); anything else must be `https`.
 
 ## Check and remove
 
 - Log: `~/Library/Logs/snaphouse-mac-feed.log` (at most 200 KB; times, status codes and counts only).
   `hub status=200` means the hub took the post. On the hub, `snaphouse feed status` shows the age of the last post.
 - Run once by hand: `python3 tools/mac-feed/macfeed.py`
-- Remove: `tools/mac-feed/uninstall.sh` (asks first; removes the agent, the config and the log).
+- Remove: `tools/mac-feed/uninstall.sh` (asks first; removes the agent, the installed copy, the config and the log).
 
 ## What the log lines mean
 

@@ -24,15 +24,19 @@ Rules (see AGENTS.md, "Mac feed"):
 
 from __future__ import annotations
 
+import errno
 import getpass
+import ipaddress
 import json
 import math
 import os
 import re
+import signal
 import socket
 import stat
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -133,8 +137,21 @@ class Deps:
 # --------------------------------------------------------------------------- #
 
 
+def lan_host(host: str) -> bool:
+    """A name or address that stays on the home network: ``.local``, a single label, loopback, private or link-local."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        name = host.lower().rstrip(".")
+        return bool(name) and (name.endswith(".local") or "." not in name)
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
 def check_url(value: Any) -> str:
-    """``scheme://host[:port]`` for an http or https URL with no credentials, path or query."""
+    """``scheme://host[:port]`` for an http or https URL with no credentials, path or query.
+
+    Plain http is for the LAN only (``lan_host``), so a typed public name never gets the secret in clear.
+    """
     if not isinstance(value, str) or len(value) > 200 or any(c.isspace() or ord(c) < 32 for c in value):
         raise ValueError("url")
     try:
@@ -147,6 +164,8 @@ def check_url(value: Any) -> str:
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError("url")
     if parts.path not in ("", "/") or parts.query or parts.fragment or (port is not None and port == 0):
+        raise ValueError("url")
+    if parts.scheme == "http" and not lan_host(parts.hostname):
         raise ValueError("url")
     return "%s://%s" % (parts.scheme, parts.netloc)
 
@@ -187,7 +206,7 @@ def load_config(directory: Path) -> Dict[str, str]:
         raise ConfigError("missing") from None
     except OSError as exc:
         # ELOOP is what O_NOFOLLOW reports for a link.
-        raise ConfigError("symlink" if exc.errno == 62 or exc.errno == 40 else "unreadable") from None
+        raise ConfigError("symlink" if exc.errno == errno.ELOOP else "unreadable") from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
@@ -255,6 +274,7 @@ def log(deps: Deps, text: str) -> None:
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(path, flags, 0o600)
         try:
+            os.fchmod(fd, 0o600)
             size = os.fstat(fd).st_size
             if size + len(line) > LOG_CAP:
                 os.lseek(fd, size - LOG_CAP // 2, os.SEEK_SET)
@@ -328,7 +348,30 @@ def read_capped(resp, cap: int, clock: Callable[[], float], timeout: float) -> b
             raise TransportError("too-big")
 
 
+def _alarm(_signum, _frame):
+    raise TransportError("timeout")
+
+
 def default_http(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float, cap: int) -> Tuple[int, bytes]:
+    """One request with a hard deadline of ``timeout`` seconds in all, whatever the peer does.
+
+    Socket timeouts apply per read, so a peer that drips a byte at a time could hold a run for hours. The job is
+    single threaded in its own process, so an interval timer bounds the whole exchange.
+    """
+    hard = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    previous = None
+    if hard:
+        previous = signal.signal(signal.SIGALRM, _alarm)
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        return _exchange(method, url, headers, body, timeout, cap)
+    finally:
+        if hard:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+
+def _exchange(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float, cap: int) -> Tuple[int, bytes]:
     opener = urllib.request.build_opener(*build_opener_handlers())
     request = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
@@ -410,7 +453,8 @@ def _when(value: Any) -> str:
 def _percent(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DataError("percent")
-    if not math.isfinite(value) or not 0 <= value <= 100:
+    # Range first: it is false for NaN, and isfinite() overflows on a huge int.
+    if not 0 <= value <= 100 or not math.isfinite(value):
         raise DataError("percent")
     return int(math.floor(value + 0.5))
 
@@ -429,7 +473,7 @@ def to_document(reply: Any) -> Dict[str, Any]:
     claude = next((a for a in agents if isinstance(a, dict) and a.get("agent") == "claude"), None)
     if claude is None or claude.get("status") != "ok" or not isinstance(claude.get("buckets"), list):
         raise DataError("claude")
-    found: Dict[str, Dict[str, Any]] = {}
+    found: Dict[str, Optional[Dict[str, Any]]] = {}
     for bucket in claude["buckets"]:
         if not isinstance(bucket, dict) or not isinstance(bucket.get("id"), str):
             raise DataError("bucket")
@@ -438,13 +482,16 @@ def to_document(reply: Any) -> Dict[str, Any]:
                 continue
             if ident in found:
                 raise DataError("duplicate")
-            found[ident] = {
-                "id": ident,
-                "label": label,
-                "percent": _percent(bucket.get("usedPercent")),
-                "resets_at": _when(bucket.get("resetsAt")),
-            }
-    limits = [found[ident] for _s, ident, _l in BUCKETS if ident in found]
+            percent = _percent(bucket.get("usedPercent"))
+            try:
+                resets_at = _when(bucket.get("resetsAt"))
+            except DataError:
+                # No usable reset (gantry sends null for a window with no usage): that limit is not posted,
+                # its sibling still is. A failure is counted only when no bucket survives.
+                found[ident] = None
+                continue
+            found[ident] = {"id": ident, "label": label, "percent": percent, "resets_at": resets_at}
+    limits = [found[ident] for _s, ident, _l in BUCKETS if found.get(ident)]
     if not limits:
         raise DataError("empty")
     return {"claude": {"limits": limits}}
@@ -552,6 +599,33 @@ def run_once(deps: Optional[Deps] = None) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def python_problem(path: str, checkout: Any, virtual_env: Optional[str]) -> Optional[str]:
+    """Why ``path`` must not run the job: it lives in the checkout or a venv, or is not absolute. None when fine.
+
+    A checkout can be removed or switch branches, and a venv can be deleted, which would break the job or run
+    other code with the secret. The path is judged as given (not resolved), because a venv python is a link.
+    """
+    if not isinstance(path, str) or not path.startswith("/"):
+        return "not-absolute"
+    target = os.path.abspath(path)
+    root = os.path.abspath(str(checkout))
+    if target == root or target.startswith(root + os.sep):
+        return "in-checkout"
+    if virtual_env:
+        env = os.path.abspath(virtual_env)
+        if target.startswith(env + os.sep):
+            return "venv"
+    if os.path.exists(os.path.join(os.path.dirname(os.path.dirname(target)), "pyvenv.cfg")):
+        return "venv"
+    return None
+
+
+def check_python(path: str, checkout: str) -> int:
+    if sys.version_info < (3, 9):
+        return 1
+    return 1 if python_problem(path, checkout, os.environ.get("VIRTUAL_ENV")) else 0
+
+
 def render_plist(template: str, python: str, script: str) -> str:
     for value in (python, script):
         if not value.startswith("/") or any(ord(c) < 32 for c in value):
@@ -605,6 +679,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if argv == ["install-config"]:
         return install_config()
+    if len(argv) == 3 and argv[0] == "check-python":
+        return check_python(argv[1], argv[2])
     if len(argv) == 4 and argv[0] == "render-plist":
         try:
             sys.stdout.write(render_plist(Path(argv[3]).read_text(), argv[1], argv[2]))
@@ -612,7 +688,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("Could not render the plist.", file=sys.stderr)
             return 1
         return 0
-    print("usage: macfeed.py [install-config | render-plist PYTHON SCRIPT TEMPLATE]", file=sys.stderr)
+    print("usage: macfeed.py [install-config | check-python PYTHON CHECKOUT | render-plist PYTHON SCRIPT TEMPLATE]", file=sys.stderr)
     return 2
 
 

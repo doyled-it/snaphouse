@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove the Mac feed job: unload the launchd agent, delete the plist, config and log.
+# Remove the Mac feed job: unload the launchd agent, delete the plist, the installed copy, config and log.
 # Asks first. Safe to run again when nothing is installed.
 set -eu
 
@@ -14,7 +14,7 @@ if [ -z "${HOME:-}" ]; then
 fi
 
 printf 'Remove the Mac feed job and its saved config? [y/N] '
-read -r answer
+read -r answer || answer=""
 case "$answer" in
   y | Y | yes | YES) ;;
   *)

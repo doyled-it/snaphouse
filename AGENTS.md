@@ -1298,8 +1298,13 @@ system Python), once every 120 s under a launchd agent (`StartInterval`, `RunAtL
   scope `usage:read` (`gantry token create --kind addon --scopes usage:read`). Only the Claude agent with status `ok` counts;
   `five_hour` becomes `five_hour` ("5 hours") and `seven_day` becomes `weekly` ("Week"); other buckets are ignored.
   Percent is rounded to a whole number and the reset time is converted to UTC. The reply is validated strictly (a bool is
-  not a number, NaN and Infinity are refused, a repeated key is refused, 64 KB cap).
-- **Posts to the hub.** `POST <hub>/api/boards/feed` with `X-Snaphouse-Feed`, 10 s timeouts, no redirects, no proxy.
+  not a number, NaN and Infinity are refused, a repeated key is refused, 64 KB cap). A recognized bucket whose reset
+  time is null or unusable is skipped (gantry sends null for a window with no usage) and its sibling still posts; a
+  failure counts only when no bucket survives.
+- **Posts to the hub.** `POST <hub>/api/boards/feed` with `X-Snaphouse-Feed`, no redirects, no proxy. Each request has
+  a hard 10 s deadline in all (`signal.setitimer`, the job is single threaded), so a peer that drips bytes cannot hold a
+  run. Plain `http` is accepted only for `.local`, single-label, loopback, private or link-local hosts; any other host
+  needs `https` (`lan_host`, `check_url`).
   No usable gantry data (limits off, scope missing, service down, bad reply) posts nothing for the first two runs in a
   row and `{"claude": null}` from the third, then every run until gantry recovers (the count is in `state.json`). A hub
   4xx or 5xx or a network error is logged by status or kind and never changes that count.
@@ -1310,10 +1315,15 @@ system Python), once every 120 s under a launchd agent (`StartInterval`, `RunAtL
   and refuses to run on a loose file or directory (logging only the problem code). The log,
   `~/Library/Logs/snaphouse-mac-feed.log` (0600, at most 200 KB, trimmed in place), holds timestamps, status codes, kinds
   and counts only: never a percentage, a name, an address, the token or the secret. Tests use a canary for each.
-- **Install and remove.** `tools/mac-feed/install.sh` (prompts, writes the config, renders the plist with the absolute
-  paths, `launchctl bootstrap`) and `uninstall.sh` (asks first). Both are safe to run again. Never run them from an agent
-  session; the secret is typed by the owner. Create the feed secret on the hub with `snaphouse feed setup`, and rotate it
-  with `snaphouse feed rotate`, then run `install.sh` again to replace the saved one.
+- **Install and remove.** `tools/mac-feed/install.sh` needs a GUI login session (it says so over ssh), picks
+  `/usr/bin/python3` when 3.9 or newer, else the first suitable `python3` on PATH, and refuses one inside the checkout
+  or a venv (`python_problem`). It prompts, writes the config, copies `macfeed.py` into the 0700 app directory (the plist
+  runs that copy, so removing or switching the checkout changes nothing; run `install.sh` again to update it), renders
+  the plist with absolute paths and runs `launchctl bootstrap` (retried once after 2 s). `uninstall.sh` asks first and
+  removes the agent, the copy, the config and the log. Both are safe to run again. Never run them from an agent session;
+  the secret is typed by the owner. Create the feed secret on the hub with `snaphouse feed setup`; after
+  `snaphouse feed rotate`, run `install.sh` again and answer `n` at "Keep it?" to type the new one. A gantry address
+  other than `localhost` or `127.0.0.1` must be in gantry's `GANTRY_ALLOWED_HOSTS` (else `gantry status=421`).
 - **Tests.** `tests/python/test_macfeed.py` (injected clock and HTTP, invented values, no network); `shellcheck` covers
   `tools/mac-feed/*.sh` in CI. No change to the hub's outbound list: the Mac posts to the hub, and gantry is on the Mac.
 

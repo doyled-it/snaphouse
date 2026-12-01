@@ -789,7 +789,8 @@ board is up, and not at all otherwise.
   printed once to a terminal for the Mac install.
   **Who posts.** The Mac job in `tools/mac-feed/` (launchd, every 120 s, `macfeed.py`), which reads gantry's
   `usage.limits` (the Claude agent, status `ok`, buckets `five_hour` and `seven_day`) and posts the mapping above. It
-  posts a limit only with a usable percent and reset time. When gantry gives nothing usable (limits off, scope missing,
+  posts a limit only with a usable percent and reset time (a bucket with a null or bad reset is skipped, so a
+  good sibling still posts). When gantry gives nothing usable (limits off, scope missing,
   service down, bad reply) it posts nothing for the first two runs in a row and `{"claude": null}` from the third, and
   keeps posting null each run until gantry recovers; a first good run posts the limits again. A hub error never
   counts toward that rule. The block's staleness (`stale_after_s` 600) covers a Mac that is off or asleep.

@@ -30,7 +30,7 @@ _spec.loader.exec_module(macfeed)
 
 CANARY_SECRET = "ab" * 32
 CANARY_TOKEN = "gt_canary_token_value_0123456789"
-HUB = "http://house.example"
+HUB = "http://house.local"
 GANTRY = "http://127.0.0.1:7420"
 NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -137,14 +137,6 @@ def test_unusable_replies_raise_data_error(reply):
         macfeed.to_document(reply)
 
 
-def test_bad_reset_times_are_refused():
-    for bad in [None, 5, "", "tomorrow", "2026-12-01T15:30:00", "1999-01-01T00:00:00Z", "2101-01-01T00:00:00Z"]:
-        reply = gantry_reply()
-        reply["agents"][0]["buckets"][0]["resetsAt"] = bad
-        with pytest.raises(macfeed.DataError):
-            macfeed.to_document(reply)
-
-
 def test_duplicate_bucket_ids_are_refused():
     reply = gantry_reply()
     reply["agents"][0]["buckets"].append(dict(reply["agents"][0]["buckets"][0]))
@@ -210,7 +202,7 @@ def test_missing_config_is_reported(home):
 
 @pytest.mark.parametrize("patch", [
     {"feed_secret": "short"}, {"feed_secret": "AB" * 32}, {"feed_secret": 5},
-    {"hub_url": "ftp://house.example"}, {"hub_url": "http://user:pw@house.example"},
+    {"hub_url": "ftp://house.local"}, {"hub_url": "http://user:pw@house.local"},
     {"gantry_url": "http://"}, {"gantry_url": "javascript:1"},
     {"gantry_token": ""}, {"gantry_token": "has space"}, {"gantry_token": 7},
 ])
@@ -376,7 +368,7 @@ def test_logs_hold_only_codes_and_counts(home):
     http = FakeHttp(gantry=[(200, gantry_reply(five=41, seven=8))], hub=ok_hub())
     macfeed.run_once(deps(home, http))
     text = log_text(home)
-    for secret in (CANARY_SECRET, CANARY_TOKEN, "41", "five_hour", "weekly", "house.example", "127.0.0.1", "2026-12-05"):
+    for secret in (CANARY_SECRET, CANARY_TOKEN, "41", "five_hour", "weekly", "house.local", "127.0.0.1", "2026-12-05"):
         assert secret not in text.replace("2026-12-01T12:00:00Z", "")
     assert "limits=2" in text and "hub status=200" in text
     assert stat.S_IMODE((home / "Library" / "Logs" / "snaphouse-mac-feed.log").stat().st_mode) == 0o600
@@ -488,3 +480,240 @@ def test_python_39_syntax_only():
     compile(source, "macfeed.py", "exec", flags=0, dont_inherit=True)
     assert "\nmatch " not in source
     assert "from __future__ import annotations" in source
+
+
+# ---------------------------------------------------------------- fix round 1
+
+
+def _reply_with(five_reset, seven_reset="2026-12-05T09:00:00Z"):
+    reply = gantry_reply()
+    buckets = reply["agents"][0]["buckets"]
+    buckets[0]["resetsAt"] = five_reset
+    buckets[1]["resetsAt"] = seven_reset
+    return reply
+
+
+def test_null_reset_skips_that_bucket_and_posts_the_sibling():
+    doc = macfeed.to_document(_reply_with(None))
+    assert [l["id"] for l in doc["claude"]["limits"]] == ["weekly"]
+
+
+@pytest.mark.parametrize("bad", ["tomorrow", 5, "", "1999-01-01T00:00:00Z", "2101-01-01T00:00:00Z", "2026-12-01T15:30:00"])
+def test_malformed_reset_skips_that_bucket_only(bad):
+    doc = macfeed.to_document(_reply_with(bad))
+    assert [l["id"] for l in doc["claude"]["limits"]] == ["weekly"]
+
+
+def test_no_bucket_surviving_is_a_failure():
+    with pytest.raises(macfeed.DataError):
+        macfeed.to_document(_reply_with(None, None))
+    with pytest.raises(macfeed.DataError):
+        macfeed.to_document(_reply_with("nope", "nope"))
+
+
+def test_bad_percent_still_fails_the_reply_even_with_a_null_reset_sibling():
+    reply = _reply_with(None)
+    reply["agents"][0]["buckets"][1]["usedPercent"] = True
+    with pytest.raises(macfeed.DataError):
+        macfeed.to_document(reply)
+
+
+def test_null_reset_run_posts_the_good_limit_and_resets_the_count(home):
+    http = FakeHttp(gantry=[(200, _reply_with(None))], hub=ok_hub())
+    assert macfeed.run_once(deps(home, http)) == "posted"
+    assert [l["id"] for l in json.loads(http.posts()[0]["body"])["claude"]["limits"]] == ["weekly"]
+
+
+def test_huge_percent_is_data_error_not_overflow():
+    reply = gantry_reply(five=10 ** 400)
+    with pytest.raises(macfeed.DataError):
+        macfeed.to_document(reply)
+
+
+def test_huge_percent_logs_as_unusable(home):
+    http = FakeHttp(gantry=[(200, json.dumps(gantry_reply(five=10 ** 400)).encode())], hub=ok_hub())
+    macfeed.run_once(deps(home, http))
+    assert "gantry data=unusable" in log_text(home) and "OverflowError" not in log_text(home)
+
+
+# plain http only for the LAN
+
+
+@pytest.mark.parametrize("url", [
+    "http://house.local", "http://House.LOCAL:8080", "http://localhost:7420", "http://myhub", "http://127.0.0.1:7420",
+    "http://192.168.1.5", "http://10.0.0.2", "http://172.16.4.4", "http://169.254.1.1", "http://[::1]:7420", "http://[fe80::1]",
+    "https://hub.example.com", "https://x.example:8443/",
+])
+def test_check_url_allows_lan_http_and_any_https(url):
+    assert macfeed.check_url(url).startswith(("http://", "https://"))
+
+
+@pytest.mark.parametrize("url", [
+    "http://hub.example.com", "http://8.8.8.8", "http://93.184.216.34:80", "http://[2606:4700::1111]", "http://a.b.c",
+])
+def test_check_url_refuses_public_http(url):
+    with pytest.raises(ValueError):
+        macfeed.check_url(url)
+
+
+def test_config_with_public_http_hub_is_invalid(home):
+    app = macfeed.app_dir(home)
+    doc = json.loads((app / "config.json").read_text())
+    doc["hub_url"] = "http://hub.example.com"
+    (app / "config.json").write_text(json.dumps(doc))
+    with pytest.raises(macfeed.ConfigError) as err:
+        macfeed.load_config(app)
+    assert err.value.code == "invalid"
+
+
+def test_symlink_errno_is_the_platform_constant():
+    import errno
+    src = (TOOL / "macfeed.py").read_text()
+    assert "errno.ELOOP" in src and "== 62" not in src and "== 40" not in src
+
+
+def test_existing_loose_log_is_tightened(home):
+    path = home / "Library" / "Logs" / "snaphouse-mac-feed.log"
+    path.write_text("old\n")
+    path.chmod(0o644)
+    macfeed.run_once(deps(home, FakeHttp(gantry=[(503, b"x")], hub=ok_hub())))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+# a peer that drips must not hold a run past the deadline
+
+
+import socket
+import threading
+import time
+
+
+class DripServer:
+    """Accepts one connection per request and sends one byte every 0.3 s, forever."""
+
+    def __init__(self, headers_first):
+        self.headers_first = headers_first
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        self.sock.settimeout(0.2)
+        while not self.stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                continue
+            threading.Thread(target=self.drip, args=(conn,), daemon=True).start()
+
+    def drip(self, conn):
+        try:
+            conn.settimeout(1)
+            try:
+                conn.recv(65536)
+            except OSError:
+                pass
+            if self.headers_first:
+                data = b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 400
+            else:
+                data = b"HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\n" + b"b" * 400
+                conn.sendall(data[: data.index(b"\r\n\r\n") + 4])
+                data = data[data.index(b"\r\n\r\n") + 4:]
+            for i in range(len(data)):
+                if self.stop.is_set():
+                    break
+                conn.sendall(data[i:i + 1])
+                time.sleep(0.3)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def close(self):
+        self.stop.set()
+        self.sock.close()
+
+
+@pytest.mark.parametrize("headers_first", [True, False])
+def test_default_http_deadline_holds_against_a_dripping_peer(headers_first):
+    server = DripServer(headers_first)
+    try:
+        start = time.monotonic()
+        with pytest.raises(macfeed.TransportError) as err:
+            macfeed.default_http("GET", "http://127.0.0.1:%d/x" % server.port, {}, None, 1.0, 100000)
+        elapsed = time.monotonic() - start
+    finally:
+        server.close()
+    assert err.value.kind == "timeout"
+    assert elapsed < 1.0 + 2.0
+
+
+def test_default_http_restores_the_signal_handler_and_timer():
+    import signal
+    before = signal.getsignal(signal.SIGALRM)
+    server = DripServer(True)
+    try:
+        with pytest.raises(macfeed.TransportError):
+            macfeed.default_http("GET", "http://127.0.0.1:%d/x" % server.port, {}, None, 0.5, 1000)
+    finally:
+        server.close()
+    assert signal.getsignal(signal.SIGALRM) == before
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_a_whole_run_against_a_dripping_gantry_is_bounded(home, monkeypatch):
+    server = DripServer(False)
+    try:
+        monkeypatch.setattr(macfeed, "TIMEOUT_S", 1)
+        app = macfeed.app_dir(home)
+        doc = json.loads((app / "config.json").read_text())
+        doc["gantry_url"] = "http://127.0.0.1:%d" % server.port
+        (app / "config.json").write_text(json.dumps(doc))
+        start = time.monotonic()
+        assert macfeed.run_once(macfeed.Deps(home=home, now=lambda: NOW)) == "held"
+        elapsed = time.monotonic() - start
+    finally:
+        server.close()
+    assert elapsed < 1 + 2
+    assert "gantry kind=timeout" in log_text(home)
+
+
+# python choice for the install
+
+
+def test_python_problem_refuses_checkout_and_venv(tmp_path):
+    checkout = tmp_path / "repo"
+    (checkout / ".venv" / "bin").mkdir(parents=True)
+    (checkout / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    py_in_repo = checkout / "bin" / "python3"
+    assert macfeed.python_problem(str(py_in_repo), checkout, None) == "in-checkout"
+    assert macfeed.python_problem(str(checkout / ".venv" / "bin" / "python3"), checkout, None) == "in-checkout"
+    outside = tmp_path / "other" / "bin"
+    outside.mkdir(parents=True)
+    assert macfeed.python_problem(str(outside / "python3"), checkout, str(tmp_path / "other")) == "venv"
+    (tmp_path / "other" / "pyvenv.cfg").write_text("x")
+    assert macfeed.python_problem(str(outside / "python3"), checkout, None) == "venv"
+    assert macfeed.python_problem("python3", checkout, None) == "not-absolute"
+    clean = tmp_path / "usr" / "bin"
+    clean.mkdir(parents=True)
+    assert macfeed.python_problem(str(clean / "python3"), checkout, None) is None
+
+
+def test_check_python_command_reports_by_exit_code(tmp_path):
+    ok = subprocess.run([sys.executable, str(TOOL / "macfeed.py"), "check-python", "/usr/bin/python3", str(tmp_path)], capture_output=True)
+    assert ok.returncode in (0, 1)
+    bad = subprocess.run([sys.executable, str(TOOL / "macfeed.py"), "check-python", "/usr/bin/python3", "/usr"], capture_output=True)
+    assert bad.returncode == 1
+
+
+def test_install_scripts_follow_the_fix_round_rules():
+    install = (TOOL / "install.sh").read_text()
+    assert "launchctl print" in install and "sleep 2" in install
+    assert "check-python" in install and "/usr/bin/python3" in install
+    assert 'script="$appdir/macfeed.py"' in install or "$appdir/macfeed.py" in install
+    uninstall = (TOOL / "uninstall.sh").read_text()
+    assert 'read -r answer || answer=""' in uninstall
