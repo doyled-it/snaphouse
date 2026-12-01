@@ -112,6 +112,7 @@ test("parseArtIndex reads folders, pieces, and trash from a valid document", () 
     count: 2,
     enabled: true,
     builtin: true,
+    frames: {},
   });
   assert.equal(index.pieces.length, 3);
   const wave = index.pieces[0];

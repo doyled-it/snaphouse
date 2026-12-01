@@ -235,20 +235,23 @@
             </div>
           </div>
 
-          <!-- Rotation: how often the frame changes art, and which folders rotate. -->
-          <div id="rotation" class="settings-group" hidden>
+          <!-- Per-frame art: which folders this frame rotates and how often. -->
+          <div id="rotation" class="settings-group frame-art" hidden>
             <div class="group-head">
-              <span class="field-label">How often the art changes</span>
+              <h3 id="frame-art-h" class="frame-art-h"></h3>
               <span class="save-status" data-status="rotation" role="status"></span>
             </div>
-            <p id="art-rotation-summary" class="rotation-summary"></p>
-            <label class="field">Change every
-              <select id="art-interval" class="select"></select>
-            </label>
+            <p id="frame-art-note" class="settings-note"></p>
             <div class="chips-field">
-              <span class="field-label">Folders to show</span>
-              <div id="art-folder-chips" class="chips" role="group" aria-label="Folders to show"></div>
+              <span class="field-label">Folders this frame rotates</span>
+              <div id="art-folder-chips" class="chips" role="group" aria-label="Folders this frame rotates"></div>
             </div>
+            <p id="art-rotation-summary" class="rotation-summary"></p>
+            <div class="chips-field">
+              <span class="field-label" id="frame-art-every">Change picture every</span>
+              <div id="art-interval" class="seg" role="group" aria-labelledby="frame-art-every"></div>
+            </div>
+            <p id="frame-art-error" class="fs-error" role="alert" hidden></p>
           </div>
         </section>
       </section>
@@ -256,14 +259,29 @@
       <!-- Gallery: the grid, the image viewer, upload, folders, and trash. -->
       <section class="screen" id="screen-gallery" aria-label="Gallery" hidden>
         <div id="gallery-grid-view">
+          <!-- Gallery home: what each frame shows now and its folders, then the
+               folder list with the frames that rotate each. -->
+          <div id="gallery-home">
+            <section id="gallery-frames" class="section panel" aria-labelledby="gf-h" hidden>
+              <h2 id="gf-h" class="section-h">On the frames now</h2>
+              <ul id="gallery-frame-list" class="g-frames"></ul>
+            </section>
+            <section id="gallery-folders" class="section panel" aria-labelledby="gfo-h" hidden>
+              <h2 id="gfo-h" class="section-h">Folders</h2>
+              <p id="library-count" class="library-count" hidden>Gallery</p>
+              <p id="ente-sync" class="library-count" role="status" hidden></p>
+              <ul id="gallery-folder-list" class="g-folders"></ul>
+            </section>
+          </div>
+
+          <!-- One folder's pictures, opened from a folder row (#gallery/folder/<name>). -->
           <section id="library" class="section panel" aria-labelledby="lib-h" hidden>
-            <h2 id="lib-h" class="section-h">Gallery</h2>
-            <p id="library-count" class="library-count">Gallery</p>
-            <p id="ente-sync" class="library-count" role="status" hidden></p>
+            <div class="g-top">
+              <button id="folder-back" class="btn btn-ghost btn-small g-back" type="button"><svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Gallery</button>
+              <h2 id="lib-h" class="section-h g-title">Gallery</h2>
+            </div>
+            <p id="folder-rotating" class="library-count"></p>
             <div class="library-body">
-              <label class="field">Show
-                <select id="art-folder-filter" class="select"></select>
-              </label>
               <ul id="art-grid" class="grid"></ul>
               <p id="art-grid-empty" class="empty" hidden>No pictures here yet.</p>
               <div id="library-pager" class="pager" hidden>

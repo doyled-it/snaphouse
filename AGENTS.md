@@ -448,11 +448,39 @@ per-room on/off snapshot taken before the action (`snapshotRooms`, `undoPlan` in
 playing, the now-playing strip shows how to start something, naming the
 Bluetooth speaker from `bluetooth.json` when the hub published one.
 
+## Per-frame gallery and frame art (page)
+
+Gallery home (`#gallery`) opens with "On the frames now": one card per frame (its mirror picture, the
+title from that frame's art history, "changes in N min" from the mirror's `updated_at` plus the
+frame's own interval, its rotating folders as links, and a "Folders and timing" link to `#frame/<id>`),
+then "Folders": one row per folder with its picture count and a pill per frame that rotates it
+(`folders[].frames`; a frame with no entry follows the shared switch). No new timer: the pictures come
+from the mirrors the Frame tab already polls, and the other frames' history is read in that same 30 s
+pass only while Gallery shows (`refreshFrame`). A folder row opens that folder's grid at
+`#gallery/folder/<encoded name>` (`galleryFolderHash`, `folderFromHash` in `gallery-viewer.js`; a piece
+hash encodes its id as one segment, so it never reads as a folder; a folder that is gone falls back to
+`#gallery`). The folder view has Back to Gallery, the folder name, a "Rotating on Bedroom and Office"
+line and the grid with its pager; upload, Manage folders and the trash sit on Gallery home. The old
+folder select is gone.
+
+The Frame tab's art group ("<Frame> art") sets the chosen frame's folders (chips, Ente albums
+included) and "Change picture every" (all eight intervals as a segmented control). The rules are pure
+in `frame-art-model.js` (`effectiveArt`, `folderChips`, `seedFor`, `writePlan`, `nowView`,
+`frameArtError`, tests in `tests/js/frame-art-model.test.js`); `rooms.js` only draws and wires.
+`parseArtControl` reads `frames` (empty on an old hub, so every frame shows the shared values) and
+`parseArtIndex` reads `folders[].frames`. One autosave queue per frame; a chip or interval writes at
+once as `POST /api/art/folder/enable` `{frame, name, enabled}` or `POST /api/art/settings`
+`{frame, rotate_minutes}`, only the changed key, so the hub seeds the frame's entry on the first write.
+On the old single-frame contract the same requests go out without `frame` (shared settings). A queue
+that is pending, saving or failed is skipped by renders and polls. A 404 (a folder removed meanwhile)
+shows the hub's own sentence, reads the library again and drops that key. Per-frame art settings are
+phone and desktop only; the wall panel's Gallery is unchanged.
+
 ## Gallery grid and viewer
 
-The Gallery tab shows the library grid open by default (folder filter and pager),
-then upload with its target-folder select, a "Manage folders" disclosure, and the
-trash. A tile is one button that opens the viewer, an in-tab view addressed by
+One folder's grid (reached from Gallery home, see above) has the pager; upload with its
+target-folder select, a "Manage folders" disclosure, and the trash sit on Gallery home. A tile
+is one button that opens the viewer, an in-tab view addressed by
 `#gallery/<encoded id>` (`#art/<id>` aliases to it; `resolveScreen` keeps the
 piece). Opening pushes a hash entry, so Back closes the viewer and the grid comes
 back at the scroll position taken at the tap; stepping (buttons, arrow keys, a
@@ -537,7 +565,7 @@ written only when the whole second changes. Tests: `tests/js/page-timers.test.js
 There are no Save buttons. Each settings object gets one autosave queue
 (`autosave-queue.js`, tests in `tests/js/autosave-queue.test.js`): the shared
 frame settings (now-playing kinds, morning weather, weather city), each frame's
-quiet hours (one queue per frame), and the art rotation. Rules: a field change
+quiet hours (one queue per frame), and each frame's art (folders and interval, one queue per frame). Rules: a field change
 merges into the latest known object, so two quick edits make one write; at most
 one write is in flight per object and an edit made meanwhile waits, then the next
 write carries the latest merged object (latest wins); switches and chips write at

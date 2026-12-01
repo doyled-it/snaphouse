@@ -645,6 +645,14 @@ function validateFolder(raw) {
   if (raw.source === "ente") {
     folder.source = "ente";
   }
+  folder.frames = {};
+  if (raw.frames && typeof raw.frames === "object" && !Array.isArray(raw.frames)) {
+    for (const [id, on] of Object.entries(raw.frames)) {
+      if (isValidFrameId(id) && typeof on === "boolean") {
+        folder.frames[id] = on;
+      }
+    }
+  }
   return folder;
 }
 
@@ -745,7 +753,7 @@ function validateTrashEntry(raw) {
 // to the allowed set (default 60); foldersEnabled keeps only non-empty strings;
 // command is { seq, action, piece, issuedAt } for a known action, else null.
 export function parseArtControl(raw) {
-  const fallback = { rotateMinutes: DEFAULT_INTERVAL, foldersEnabled: [], command: null };
+  const fallback = { rotateMinutes: DEFAULT_INTERVAL, foldersEnabled: [], frames: {}, command: null };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return fallback;
   }
@@ -758,8 +766,30 @@ export function parseArtControl(raw) {
   return {
     rotateMinutes,
     foldersEnabled,
+    frames: parseFrameEntries(raw.frames, rotateMinutes),
     command: validateCommand(raw.command),
   };
+}
+
+// The per-frame art settings: { <frame id>: { rotateMinutes, foldersEnabled } }.
+// A missing or malformed map is empty (an old hub); an entry under a bad id or
+// that is not an object is dropped; a bad interval in an entry falls back to the
+// shared one. Nothing here ever invents an entry for a frame without one.
+function parseFrameEntries(raw, sharedMinutes) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return out;
+  }
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!isValidFrameId(id) || !entry || typeof entry !== "object" || Array.isArray(entry)) {
+      continue;
+    }
+    out[id] = {
+      rotateMinutes: ALLOWED_INTERVALS.includes(entry.rotate_minutes) ? entry.rotate_minutes : sharedMinutes,
+      foldersEnabled: Array.isArray(entry.folders_enabled) ? entry.folders_enabled.filter(isNonEmptyString) : [],
+    };
+  }
+  return out;
 }
 
 function validateCommand(raw) {

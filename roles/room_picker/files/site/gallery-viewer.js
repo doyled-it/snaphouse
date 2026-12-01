@@ -81,13 +81,38 @@ export function galleryHash(pieceId) {
   return `#gallery/${encodeURIComponent(pieceId)}`;
 }
 
+// A folder's grid rides in the hash as #gallery/folder/<name>. A piece hash
+// encodes its whole id as one segment (galleryHash), so it never holds a raw
+// slash and can never be read as a folder.
+const FOLDER_HASH = /^#(?:gallery|art)\/folder\//i;
+
+export function galleryFolderHash(name) {
+  return `#gallery/folder/${encodeURIComponent(name)}`;
+}
+
+// The folder a hash names (#gallery/folder/<name>, or the old #art/ form), or null.
+export function folderFromHash(hash) {
+  if (typeof hash !== "string") {
+    return null;
+  }
+  const match = /^#(?:gallery|art)\/folder\/(.+)$/i.exec(hash);
+  if (!match) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(match[1]);
+  } catch (err) {
+    return null;
+  }
+}
+
 // The piece a hash names (#gallery/<id>, or the old #art/<id>), or null.
 export function pieceIdFromHash(hash) {
   if (typeof hash !== "string") {
     return null;
   }
   const match = /^#(?:gallery|art)\/(.+)$/i.exec(hash);
-  if (!match) {
+  if (!match || FOLDER_HASH.test(hash)) {
     return null;
   }
   try {

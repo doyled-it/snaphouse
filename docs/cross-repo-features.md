@@ -518,6 +518,13 @@ so an older frame never confirms a `show_board`. Until the frame ships board sup
 `frame.json` (the page's change flow, the hub's frame follower) must expect the 90 s no-confirmation
 path for `show_board`, or not start change feedback for it.
 
+The page side of `frames` (the room-picker page, snaphouse): the Frame tab sets the chosen frame's folders and
+interval, each write sending only the changed key with `frame` (`/api/art/folder/enable` or
+`/api/art/settings`), so the first write seeds the entry; a 404 shows the hub's sentence and re-reads the index.
+Gallery home lists each frame's rotating folders and, per folder, the frames from `folders[].frames`. A document
+with no `frames` key (an older hub) shows the shared values and is written without `frame`. The wall panel does not
+edit per-frame art.
+
 **Frame crop (`POST /api/art/crop`).** The page writes, the hub stores and publishes, nightstand
 reads. Body `{"id": "<piece id>", "crop": {"x", "y", "w", "h"} | null}`; a box saves, `null`
 removes ("Automatic"). Same guard as the other art writes (`X-Snaphouse: 1`, no origin rule; nginx
