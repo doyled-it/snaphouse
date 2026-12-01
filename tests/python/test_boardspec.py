@@ -164,9 +164,10 @@ def test_calendar_options():
 
     assert cal({"calendars": None}) == {"calendars": None}
     assert cal({"calendars": ["work", "home-2"]}) == {"calendars": ["work", "home-2"]}
-    assert cal({"calendars": ["a"] * 1 + [f"c{i}" for i in range(7)]})["calendars"]
+    assert cal({"calendars": [f"c{i}" for i in range(6)]})["calendars"]
     for bad in (
         {"calendars": []},
+        {"calendars": [f"c{i}" for i in range(7)]},
         {"calendars": [f"c{i}" for i in range(9)]},
         {"calendars": ["Work"]},
         {"calendars": ["a" * 33]},
@@ -213,3 +214,10 @@ def test_names_with_control_characters_are_refused():
         with pytest.raises(BoardSpecError):
             validate_board(_board(name=bad))
     assert validate_board(_board(name="Desk é 2"))["name"] == "Desk é 2"
+
+
+def test_calendar_cap_matches_the_service():
+    # A board option that lists more calendars than can exist could never be satisfied.
+    from snaphouse import boards, boardspec
+
+    assert boardspec.CALENDARS_MAX == boards.MAX_CALENDARS == 6

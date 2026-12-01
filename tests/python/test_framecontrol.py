@@ -753,7 +753,7 @@ def test_document_lists_every_inventory_frame(tmp_path):
     frames = frame.document()["frames"]
     assert set(frames) == {FRAME, OTHER}
     for entry in frames.values():
-        assert entry == {"quiet_hours": None, "pin": None, "schedule": [], "gap_minutes": 10}
+        assert entry == {"quiet_hours": None, "pin": None, "schedule": [], "gap_minutes": 5}
 
 
 def test_a_frame_entry_is_only_quiet_hours_and_pin(tmp_path):
@@ -1004,7 +1004,7 @@ def test_document_always_carries_boards_schedule_and_gap(tmp_path):
     assert doc["boards"] == []
     for fid in (FRAME, OTHER):
         assert doc["frames"][fid]["schedule"] == []
-        assert doc["frames"][fid]["gap_minutes"] == 10
+        assert doc["frames"][fid]["gap_minutes"] == 5
         assert doc["frames"][fid]["pin"] is None
 
 
@@ -1019,7 +1019,7 @@ def test_old_state_without_boards_loads_cleanly(tmp_path):
     doc = control.document()
     assert doc["boards"] == []
     assert doc["frames"][FRAME]["schedule"] == []
-    assert doc["frames"][FRAME]["gap_minutes"] == 10
+    assert doc["frames"][FRAME]["gap_minutes"] == 5
     assert doc["frames"][FRAME]["pin"]["what"] == "weather"
     assert doc["frames"][FRAME]["pin"]["board"] is None
 
@@ -1180,7 +1180,7 @@ def test_set_schedule_stores_and_publishes_per_frame(tmp_path):
     result = control.set_schedule(
         FRAME, [_entry(days=("wed", "mon")), _entry(board="evening", start="18:00", end="22:00")]
     )
-    assert result["gap_minutes"] == 10
+    assert result["gap_minutes"] == 5
     first, second = result["schedule"]
     assert first["days"] == ["mon", "wed"]  # normalized to week order
     assert first["id"] != second["id"]
@@ -1381,7 +1381,7 @@ def test_frames_are_independent_for_overlap(tmp_path):
 
 def test_alternation_must_not_be_shorter_than_the_gap(tmp_path):
     control = _with_boards(tmp_path)
-    control.set_schedule(FRAME, [_entry(alt=10)])  # equals the default gap
+    control.set_schedule(FRAME, [_entry(alt=10)], gap_minutes=10)
     with pytest.raises(ArtError) as error:
         control.set_schedule(FRAME, [_entry(alt=5)])
     assert error.value.status == 400
@@ -1397,7 +1397,7 @@ def test_raising_the_gap_above_an_alternation_is_refused(tmp_path):
         control.set_schedule(FRAME, [_entry(alt=15)], gap_minutes=20)
     assert error.value.status == 400
     assert "15" in error.value.message and "20" in error.value.message
-    assert control.document()["frames"][FRAME]["gap_minutes"] == 10
+    assert control.document()["frames"][FRAME]["gap_minutes"] == 5
     # Clearing the alternation in the same write makes the larger gap fine.
     control.set_schedule(FRAME, [_entry(alt=None)], gap_minutes=20)
     assert control.document()["frames"][FRAME]["gap_minutes"] == 20
@@ -1423,7 +1423,7 @@ def test_legacy_single_frame_state_gets_board_schedule_and_gap(tmp_path):
     assert frame["pin"]["what"] == "art"
     assert frame["pin"]["board"] is None
     assert frame["schedule"] == []
-    assert frame["gap_minutes"] == 10
+    assert frame["gap_minutes"] == 5
 
 
 def test_legacy_pin_on_a_missing_board_reads_as_no_pin(tmp_path):

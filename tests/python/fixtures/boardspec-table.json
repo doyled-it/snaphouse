@@ -84,9 +84,9 @@
   "limits": {
     "boards_max": 12,
     "board_name_max": 40,
-    "calendars_max": 8,
+    "calendars_max": 6,
     "schedule_max": 14,
-    "gap_default": 10,
+    "gap_default": 5,
     "gap_min": 5,
     "gap_max": 60,
     "gap_step": 5,

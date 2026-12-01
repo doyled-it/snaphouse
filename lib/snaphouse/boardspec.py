@@ -40,9 +40,9 @@ BLOCK_FITS = {
 #: Limits shared by the editor, the hub and the frames.
 BOARDS_MAX = 12
 BOARD_NAME_MAX = 40
-CALENDARS_MAX = 8
+CALENDARS_MAX = 6
 SCHEDULE_MAX = 14
-GAP_MIN, GAP_MAX, GAP_STEP, GAP_DEFAULT = 5, 60, 5, 10
+GAP_MIN, GAP_MAX, GAP_STEP, GAP_DEFAULT = 5, 60, 5, 5
 ALTERNATE_MIN, ALTERNATE_MAX, ALTERNATE_STEP = 5, 240, 5
 #: How long Show now holds a board before the schedule resumes.
 SHOW_NOW_HOLD_MINUTES = 10
