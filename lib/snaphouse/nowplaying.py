@@ -523,6 +523,18 @@ class Tracker:
             if stream is not None and stream.get("status") == "playing":
                 self._source = source_name
                 break
+        else:
+            # Nothing is playing. After a service restart during a pause the
+            # source was never seen, yet House still carries the paused track
+            # while following AirPlay. A phone player on the Bluetooth stream
+            # means the track is Bluetooth's (issue #225).
+            bluetooth = by_id.get("Bluetooth")
+            if (
+                self._source is None
+                and bluetooth is not None
+                and (bluetooth.get("properties") or {}).get("canControl") is True
+            ):
+                self._source = "bluetooth"
 
         self._rooms = _rooms_for(groups, self._house_stream)
 
