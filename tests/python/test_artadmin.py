@@ -1548,7 +1548,7 @@ def test_schedule_write_replies_and_publishes(client):
     doc = _frame_doc(client.app)["frames"]
     assert doc[OTHER]["schedule"] == body["schedule"]
     assert doc[OTHER]["gap_minutes"] == 15
-    assert doc[FRAME]["schedule"] == [] and doc[FRAME]["gap_minutes"] == 10
+    assert doc[FRAME]["schedule"] == [] and doc[FRAME]["gap_minutes"] == 5
 
 
 def test_schedule_refusals_are_plain_sentences(client):
@@ -1561,7 +1561,8 @@ def test_schedule_refusals_are_plain_sentences(client):
     assert status == 400
     assert "Desk day" in body["error"] and "Evening" in body["error"]
     status, body = client.post_json(
-        "/api/frame/schedule", {"frame": FRAME, "schedule": [_entry(alternate_art_minutes=5)]}
+        "/api/frame/schedule",
+        {"frame": FRAME, "schedule": [_entry(alternate_art_minutes=5)], "gap_minutes": 10},
     )
     assert status == 400 and "gap" in body["error"]
     assert client.post_json("/api/frame/schedule", {"frame": FRAME, "schedule": "x"})[0] == 400

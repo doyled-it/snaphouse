@@ -578,11 +578,11 @@ it is rebuilt from persists at `/var/lib/snaphouse/artadmin/frame-control.json` 
                {"block": "printer", "options": {"printer": null}}]}
   ],
   "frames": {
-    "nightstand": {"quiet_hours": null, "pin": null, "schedule": [], "gap_minutes": 10},
+    "nightstand": {"quiet_hours": null, "pin": null, "schedule": [], "gap_minutes": 5},
     "office": {"quiet_hours": {"enabled": false}, "pin": null,
                "schedule": [{"id": "s1", "board": "desk", "days": ["mon", "tue", "wed", "thu", "fri"],
                              "start": "09:00", "end": "17:00", "alternate_art_minutes": null}],
-               "gap_minutes": 10}
+               "gap_minutes": 5}
   }
 }
 ```
@@ -657,7 +657,7 @@ always carries the full options object. A board name is trimmed and must be prin
 characters, newlines or tabs).
 
 *Per frame.* Each `frames[<id>]` gains `schedule` (default `[]`, at most 14 entries) and `gap_minutes`
-(default 10), always present, so a frame always sees both keys. An entry is
+(default 5), always present, so a frame always sees both keys. An entry is
 `{"id", "board", "days", "start", "end", "alternate_art_minutes"}`: `id` follows the board id
 pattern and is unique within the frame (the hub assigns `s1`, `s2`, ... when a write leaves it out);
 `board` is an existing board id; `days` is a non-empty list of `mon` to `sun` with no duplicates
@@ -696,7 +696,7 @@ an explicit `null` is a 400). The new schedule
   shorten the gap."
 
 *Frame side (a later nightstand PR).* Read `boards` and the frame's own `schedule` and
-`gap_minutes`; treat missing keys as `[]` and 10. Inside a window the board is the screen; Show now
+`gap_minutes`; treat missing keys as `[]` and 5. Inside a window the board is the screen; Show now
 (`show_board` in the "Art control file") overrides the schedule until its `hold_until`.
 
 **snapserver API.** `http://house.local/jsonrpc` is proxied by nginx on the hub to

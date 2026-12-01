@@ -1148,7 +1148,7 @@ repo byte-copies `tests/python/fixtures/boardspec-table.json`; `test_boardspec.p
 and nightstand in the same PR set).
 
 `FrameControl` (`framecontrol.py`) stores `boards` (cap 12) and, per frame, `schedule` (cap 14)
-and `gap_minutes` (5 to 60 step 5, default 10) in the same private state file and under the same
+and `gap_minutes` (5 to 60 step 5, default 5) in the same private state file and under the same
 admin lock as the pin. The published document always carries all three keys. Rules live in
 `_clean_schedule`: entries on one frame never overlap (per day, a window that wraps midnight
 belongs to its start day and spills into the next), an alternation with art is 5 to 240 step 5

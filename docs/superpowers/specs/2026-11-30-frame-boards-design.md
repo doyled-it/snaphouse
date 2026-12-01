@@ -46,7 +46,7 @@ designed together.
    window. Outside every window the frame shows art as today. An entry may alternate with art
    (for example 20 min board, 20 min art). The existing pin can hold a board.
 4. **Few redraws (Owner: careful with updates).** A board redraws only when something it shows
-   changes meaningfully, never more often than a minimum gap the owner sets (default 10 min).
+   changes meaningfully, never more often than a minimum gap the owner sets (default 5 min).
    Two urgent events may break the gap: the garage opening and a print failing (**Proposed**).
    Quiet hours still hold.
 5. **Honest time (Proposed).** The time block shows the date and "as of 9:40" (the render time),
@@ -115,7 +115,7 @@ designed together.
   The editor only offers blocks that fit a slot.
 - Schedule entry: `{board, days: [mon..sun], start, end, alternate_art_minutes: null | n}`. Entries
   on one frame must not overlap; the editor refuses an overlap.
-- `gap_minutes` per frame, 5 to 60, default 10.
+- `gap_minutes` per frame, 5 to 60, default 5.
 - Pin: the existing per-frame pin may name a board. A pinned board still obeys the gap.
 
 ### 2. Board data (hub)
@@ -240,6 +240,17 @@ Level 1's calls (marked so the owner can check them at approval):
    publish. The printer host rule goes in snaphouse AGENTS.md outbound (LAN, named only in local
    config). The access path (local MQTT or other) is settled in the H3 research below the owner's
    approval; the printer is not touched by the build.
+
+10. **Refresh (Owner, 2026-11-30, supersedes the gap and redraw key parts of section 3).** Measured on
+    the Office frame, a full redraw takes 30.5 s at NORMAL speed and a partial one takes as long, but
+    only its region changes. So a tile redraws by partial refresh at NORMAL speed when that one
+    block's shown value changes. The whole board redraws at window start and every 3 hours to clear
+    ghosting. The default gap is 5 minutes per redraw, tile or full (range 5 to 60 step 5; stored
+    values are kept). The time block's shown value changes every 15 minutes. When several tiles
+    changed in one pass, one partial window covers them when its bounding box is at most 50 percent
+    of the screen, else the frame does a full redraw. A calendar's color comes from its ICS
+    (`X-APPLE-CALENDAR-COLOR` or RFC 7986 `COLOR`), with an owner override in the Calendars
+    settings. The Claude tile is an orange-like red and yellow dither.
 
 **LAN access (Owner, 2026-11-30):** home Wi-Fi access to `board-data.json` is fine, the same rule as
 `homebody.json`; only the tunnel is refused. No per-frame key.
