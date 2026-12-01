@@ -1,10 +1,13 @@
 // Fixture: tests/js/fixtures/homebody-litter.json (a byte copy of homebody's sample, invented values).
+// Event times read the local calendar; pin the zone so the fixed UTC samples are stable.
+process.env.TZ = "UTC";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseLitterText,
   litterView,
+  eventTime,
   settingsFromDoc,
   changedCommands,
   sparkline,
@@ -104,7 +107,7 @@ test("offline (robot offline or link down): grey word, Last seen, every control 
     assert.equal(v.tone, "dim");
     assert.equal(v.word, "Offline");
     assert.equal(v.online, false);
-    assert.equal(v.lastSeen, "Last seen 7 min ago");
+    assert.equal(v.lastSeen, over.robot ? "Offline" : "Last seen 7 min ago");
     assert.equal(v.controlsEnabled, false);
     assert.equal(v.clean.disabled, true);
     assert.equal(v.reset.disabled, true);
@@ -274,4 +277,58 @@ test("polling: 15 s on the litter tab, a minute elsewhere, 2 s for 25 s after a 
   assert.equal(pollMs(true), 15000);
   assert.equal(pollMs(false), 60000);
   assert.deepEqual(afterCommandPoll(), { everyMs: 2000, forMs: 25000 });
+});
+
+// Local-time helpers: eventTime reads the viewer's own calendar, so the tests build
+// their instants from local components and never depend on the machine's zone.
+const local = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime();
+const clock = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+test("eventTime: clock today, Yesterday plus clock, weekday and date before that", () => {
+  const now = local(2026, 11, 30, 9, 15);
+  assert.equal(eventTime(local(2026, 11, 30, 0, 8), now, clock), "00:08");
+  assert.equal(eventTime(local(2026, 11, 29, 23, 59), now, clock), "Yesterday 23:59");
+  assert.equal(eventTime(local(2026, 11, 26, 0, 8), now, clock), "Thu 26 Nov, 00:08");
+  assert.equal(eventTime(local(2025, 12, 31, 22, 5), now, clock), "Wed 31 Dec, 22:05");
+});
+
+test("eventTime: yesterday holds across a month boundary", () => {
+  const now = local(2026, 12, 1, 7, 0);
+  assert.equal(eventTime(local(2026, 11, 30, 18, 30), now, clock), "Yesterday 18:30");
+});
+
+test("litterView: facts, cat visits and Recent use the event time wording", () => {
+  const now = local(2026, 11, 30, 9, 15);
+  const doc = make({
+    robot: { last_clean: new Date(local(2026, 11, 29, 8, 0)).toISOString() },
+    cats: [{ id: "c1", name: "Mimi", weight_lb: 9.1, weights: [], last_visit: new Date(local(2026, 11, 26, 0, 8)).toISOString() }],
+    recent: [
+      { at: new Date(local(2026, 11, 30, 7, 5)).toISOString(), event: "clean", label: "Clean", cat: null },
+      { at: new Date(local(2026, 11, 29, 20, 0)).toISOString(), event: "visit", label: "Visit", cat: "c1" },
+      { at: new Date(local(2026, 11, 26, 0, 8)).toISOString(), event: "clean", label: "Clean", cat: null },
+    ],
+  });
+  const v = litterView(doc, now, clock);
+  assert.match(v.facts, /^Last clean Yesterday 08:00/);
+  assert.equal(v.cats[0].lastVisit, "last visit Thu 26 Nov, 00:08");
+  assert.deepEqual(v.recent, ["07:05 Clean", "Yesterday 20:00 Mimi visit", "Thu 26 Nov, 00:08 Clean"]);
+});
+
+test("offline robot: the status line uses the robot's own last seen, not the hub link", () => {
+  const now = local(2026, 11, 30, 9, 15);
+  const robot = (last_seen) => ({ online: false, state: "offline", state_text: "Offline", last_seen });
+  const at = (y, mo, d, h, mi) => new Date(local(y, mo, d, h, mi)).toISOString();
+  const since = litterView(make({ robot: robot(at(2026, 11, 26, 0, 8)) }), now, clock);
+  assert.equal(since.lastSeen, "Offline since Thu 26 Nov, 00:08");
+  assert.equal(litterView(make({ robot: robot(at(2026, 11, 30, 3, 2)) }), now, clock).lastSeen, "Offline since 03:02");
+  assert.equal(litterView(make({ robot: robot(at(2026, 11, 29, 3, 2)) }), now, clock).lastSeen, "Offline since yesterday 03:02");
+  assert.equal(litterView(make({ robot: robot(null) }), now, clock).lastSeen, "Offline");
+});
+
+test("link down keeps the link time for the link line", () => {
+  const v = view({ link: { ok: false, error: "Whisker could not be reached." } });
+  assert.equal(v.lastSeen, "Last seen 7 min ago");
 });

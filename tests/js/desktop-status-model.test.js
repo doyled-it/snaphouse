@@ -1,3 +1,5 @@
+// Event times read the local calendar; pin the zone so the fixed UTC samples are stable.
+process.env.TZ = "UTC";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -167,6 +169,9 @@ test("a full drawer is yellow, offline is red", () => {
   const off = litterChips(litter({ link: { ok: false } }))[0];
   assert.equal(off.state, "alert");
   assert.equal(off.text, "Litter offline, last seen 7 min ago");
+  const since = litterChips(litter({ robot: { online: false, state: "offline", last_seen: "2026-11-25T20:08:00Z" } }))[0];
+  assert.match(since.text, /^Litter offline since /);
+  assert.equal(litterChips(litter({ robot: { online: false, state: "offline", last_seen: null } }))[0].text, "Litter offline");
 });
 
 test("no litter chip when signed out, hidden, or without a document", () => {

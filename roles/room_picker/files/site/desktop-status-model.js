@@ -8,7 +8,7 @@
 
 import { peopleLines, staleness, thermostatView } from "./climate-model.js";
 import { garageView } from "./garage-model.js";
-import { litterView } from "./litter-model.js";
+import { eventTime, litterView } from "./litter-model.js";
 
 function peopleChip(doc, now) {
   const lines = peopleLines(doc, now);
@@ -84,6 +84,9 @@ function litterChip(doc, now, formatTime) {
     return null;
   }
   if (!view.online) {
+    if (view.lastSeen.startsWith("Offline")) {
+      return { text: `Litter ${view.lastSeen.charAt(0).toLowerCase()}${view.lastSeen.slice(1)}`, state: "alert" };
+    }
     const seen = view.lastSeen.charAt(0).toLowerCase() + view.lastSeen.slice(1);
     return { text: `Litter offline, ${seen}`, state: "alert" };
   }
@@ -93,7 +96,7 @@ function litterChip(doc, now, formatTime) {
   }
   const visits = doc.cats.map((cat) => cat.lastVisitMs).filter((ms) => ms !== null);
   if (visits.length > 0) {
-    text += `, visit ${formatTime(Math.max(...visits))}`;
+    text += `, visit ${eventTime(Math.max(...visits), now, formatTime)}`;
   }
   return { text, state: view.tone === "warn" || view.drawer.warn ? "warn" : "calm" };
 }
