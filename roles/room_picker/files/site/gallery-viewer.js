@@ -127,7 +127,9 @@ export function pieceIdFromHash(hash) {
 // same grid. A folder hash resets the page only when it names a different folder
 // (opening the folder the page already holds, from Back or Show in library, keeps
 // its page).
-export function galleryRoute(hash, currentFilter) {
+// `fromHome` is true when the folder was opened from a link on Gallery home: that always
+// starts at the first page, even for the folder the grid last showed.
+export function galleryRoute(hash, currentFilter, fromHome = false) {
   if (pieceIdFromHash(hash) !== null) {
     return { kind: "piece" };
   }
@@ -135,7 +137,7 @@ export function galleryRoute(hash, currentFilter) {
   if (name === null) {
     return { kind: "home" };
   }
-  return { kind: "folder", name, reset: name !== currentFilter };
+  return { kind: "folder", name, reset: fromHome || name !== currentFilter };
 }
 
 // Which list the viewer steps through: the grid's filtered pieces, or the whole

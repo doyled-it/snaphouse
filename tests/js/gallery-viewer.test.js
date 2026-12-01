@@ -257,6 +257,12 @@ test("galleryRoute: a folder hash resets the page only for a different folder", 
   assert.deepEqual(galleryRoute("#gallery/folder/Posters", "Landscapes"), { kind: "folder", name: "Posters", reset: true });
 });
 
+test("galleryRoute: opening a folder from Gallery home always starts at the first page", () => {
+  assert.deepEqual(galleryRoute("#gallery/folder/Landscapes", "Landscapes", true), { kind: "folder", name: "Landscapes", reset: true });
+  assert.deepEqual(galleryRoute("#gallery/folder/Landscapes", "Landscapes", false), { kind: "folder", name: "Landscapes", reset: false });
+  assert.deepEqual(galleryRoute("#gallery/folder/Landscapes", "Landscapes"), { kind: "folder", name: "Landscapes", reset: false });
+});
+
 test("galleryRoute: plain gallery is home", () => {
   assert.deepEqual(galleryRoute("#gallery", "Landscapes"), { kind: "home" });
   assert.deepEqual(galleryRoute("#art", "all"), { kind: "home" });

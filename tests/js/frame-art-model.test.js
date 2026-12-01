@@ -209,6 +209,19 @@ test("frameArtError re-reads the library only for a folder switch 404", () => {
   });
 });
 
+test("a folder switch 404 for an unknown frame is not a removed folder: its own sentence, frames re-read", () => {
+  const folder = { path: "/api/art/folder/enable" };
+  const out = frameArtError({ ok: false, status: 404, error: "There is no frame with that id." }, folder);
+  assert.deepEqual(out, { message: "That frame is not set up any more. Reload the page.", reread: false });
+});
+
+test("runPlan: an unknown frame on a folder switch stops the run and re-reads the frames, not the library", async () => {
+  const out = await runPlan({}, { "folder:A": true }, "gone", false, async () => ({ ok: false, status: 404, error: "There is no frame with that id." }));
+  assert.equal(out.failed, "That frame is not set up any more. Reload the page.");
+  assert.equal(out.rereadLibrary, false);
+  assert.equal(out.rereadFrames, true);
+});
+
 test("parseArtControl says whether the hub knows per-frame settings", () => {
   assert.equal(parseArtControl({ settings: { rotate_minutes: 60, folders_enabled: [] }, frames: {} }).perFrame, true);
   assert.equal(parseArtControl({ settings: { rotate_minutes: 60, folders_enabled: [] } }).perFrame, false);

@@ -10,6 +10,7 @@
 // are snapserver JSON-RPC calls the page sends back.
 
 import { parseBox } from "./crop-model.js";
+import { parseBoards, parseFrameBoards } from "./boards-model.js";
 
 // Parse a JSON-RPC message without ever throwing.
 //
@@ -1418,6 +1419,9 @@ const DEFAULT_KINDS = ["music"];
 // The pin targets and durations the pin control offers (design "Pinning";
 // global constraints). A body is only built from these exact values.
 export const PIN_WHATS = ["art", "weather", "now_playing"];
+// What a published pin can hold. A board pin has its own request body (pinBoardBody in
+// boards-model.js), so framePinBody keeps refusing "board".
+const PIN_READ_WHATS = [...PIN_WHATS, "board"];
 export const PIN_DURATIONS = ["1h", "4h", "morning", "forever"];
 
 // The documented defaults when a settings field is missing (design "Hub: frame
@@ -1454,7 +1458,9 @@ export function parseFrameControl(raw) {
       available: false,
       legacy: true,
       settings: null,
-      frames: { [DEFAULT_FRAME]: { quietHours: null, pin: null } },
+      boards: [],
+      boardsAvailable: false,
+      frames: { [DEFAULT_FRAME]: { quietHours: null, pin: null, ...parseFrameBoards(null) } },
     };
   }
   const settings = parseFrameSettings(raw.settings);
@@ -1464,14 +1470,23 @@ export function parseFrameControl(raw) {
   if (raw.frames && typeof raw.frames === "object" && !Array.isArray(raw.frames)) {
     const frames = parseFramesMap(raw.frames);
     if (Object.keys(frames).length > 0) {
-      return { available: true, legacy: false, settings, frames };
+      return {
+        available: true,
+        legacy: false,
+        settings,
+        boards: parseBoards(raw.boards),
+        boardsAvailable: Array.isArray(raw.boards),
+        frames,
+      };
     }
   }
   return {
     available: true,
     legacy: true,
     settings,
-    frames: { [DEFAULT_FRAME]: { quietHours: null, pin: parsePin(raw.pin) } },
+    boards: [],
+    boardsAvailable: false,
+    frames: { [DEFAULT_FRAME]: { quietHours: null, pin: parsePin(raw.pin), ...parseFrameBoards(null) } },
   };
 }
 
@@ -1485,7 +1500,7 @@ function parseFramesMap(raw) {
       continue;
     }
     const e = entry && typeof entry === "object" && !Array.isArray(entry) ? entry : {};
-    frames[id] = { quietHours: parseQuietOverride(e.quiet_hours), pin: parsePin(e.pin) };
+    frames[id] = { quietHours: parseQuietOverride(e.quiet_hours), pin: parsePin(e.pin), ...parseFrameBoards(e) };
   }
   return frames;
 }
@@ -1645,12 +1660,13 @@ function parsePin(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
   }
-  if (!PIN_WHATS.includes(raw.what)) {
+  if (!PIN_READ_WHATS.includes(raw.what)) {
     return null;
   }
   return {
     what: raw.what,
     piece: nonEmptyStringOrNull(raw.piece),
+    board: raw.what === "board" ? nonEmptyStringOrNull(raw.board) : null,
     until: nonEmptyStringOrNull(raw.until),
     seq: nonNegativeNumberOrNull(raw.seq),
     setAt: nonEmptyStringOrNull(raw.set_at),
@@ -1666,11 +1682,12 @@ function parsePin(raw) {
 //
 // `nowMs` is the client clock in ms (Date.now() in the page, a fixed value in
 // tests).
-export function pinSummary(pin, nowMs) {
-  if (!pin || typeof pin !== "object" || !PIN_WHATS.includes(pin.what)) {
+export function pinSummary(pin, nowMs, boardNames) {
+  if (!pin || typeof pin !== "object" || !PIN_READ_WHATS.includes(pin.what)) {
     return null;
   }
-  const label = PIN_WHAT_LABELS[pin.what];
+  const named = pin.what === "board" && boardNames && typeof boardNames[pin.board] === "string";
+  const label = named ? boardNames[pin.board] : PIN_WHAT_LABELS[pin.what];
   if (pin.until === null || pin.until === undefined) {
     return `Pinned: ${label} until you unpin`;
   }
@@ -1689,6 +1706,7 @@ const PIN_WHAT_LABELS = {
   art: "this picture",
   weather: "weather",
   now_playing: "now playing",
+  board: "a board",
 };
 
 // Validate a subset of the frame settings before the page posts it, mirroring

@@ -498,6 +498,8 @@ const state = {
   // The folder whose grid the Gallery shows (#gallery/folder/<name>), or null
   // for Gallery home; what each frame shows now; the last drawn per-frame art.
   galleryFolder: null,
+  // Set by a click on a folder link of Gallery home; read once by syncGalleryFolder.
+  openedFromHome: false,
   frameNow: {},
   frameArtShown: null,
   artRefreshPending: false,
@@ -575,6 +577,7 @@ async function start() {
   wireClimate();
   wireGarage();
   litterCard.wire();
+  wireGalleryHomeLinks();
   renderDevices();
   resolveSelectedFrame();
   applyHash();
@@ -2982,8 +2985,20 @@ function patchToggles(container, items, className, onToggle) {
 // (#gallery/folder/<name>). A folder that is not in the library falls back to
 // home so a stale link never shows an empty grid. A piece hash (the viewer)
 // leaves the filter as it was, so Back lands on the same grid.
+// A folder link on Gallery home (a frame card's pill or a folder row) opens that folder at
+// its first page, even the folder the grid showed last.
+function wireGalleryHomeLinks() {
+  els.screens.gallery.addEventListener("click", (event) => {
+    const link = event.target && event.target.closest ? event.target.closest("a.g-pill-link, a.g-folder") : null;
+    if (link) {
+      state.openedFromHome = true;
+    }
+  });
+}
+
 function syncGalleryFolder() {
-  const route = state.screen === "gallery" ? galleryRoute(window.location.hash, state.artFilter) : { kind: "home" };
+  const route = state.screen === "gallery" ? galleryRoute(window.location.hash, state.artFilter, state.openedFromHome) : { kind: "home" };
+  state.openedFromHome = false;
   if (route.kind === "piece") {
     // The viewer is open: the folder and page stay as they were, so Back lands on them.
     return;
