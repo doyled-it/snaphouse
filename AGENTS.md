@@ -1119,6 +1119,7 @@ the House stream's properties carry `canControl` (the phone's player is present,
 `avrcp_meta.py`) and publishes it under a top-level `resume` block with `track` null, so the
 nightstand frame sees exactly the document it saw before; the hold still clears AirPlay and a
 Bluetooth track whose player went away. `controllable` is added to `track` and `resume`. The
+`controllable` for a Bluetooth track is the House stream's `canControl` OR the Bluetooth stream's own: snapserver switches House to AirPlay when Bluetooth goes idle on a pause, and AirPlay reports `canControl` false while the phone's player still exists (issue #225).
 page's `parseNowPlayingDoc` reads `resume` only when `track` is empty and marks it `held`. A hub
 restart forgets a paused track (known limit, no persistence).
 

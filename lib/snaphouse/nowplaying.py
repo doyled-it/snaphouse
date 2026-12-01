@@ -311,6 +311,13 @@ class Tracker:
         # document as before the hold rule changed.
         self._controllable = False
         self._resumable = False
+        # What each source says about control. The House meta stream follows
+        # whichever input is active, and snapserver switches it to AirPlay when
+        # Bluetooth goes idle on a pause, so House then reports AirPlay's
+        # canControl false although the phone's player is still there (issue
+        # #225). The Bluetooth stream's own flag is kept apart for that case.
+        self._house_control = False
+        self._bluetooth_control = False
 
         # Art-lookup bookkeeping for the current play. A request is identified by
         # its route signature (key, kind, genre): the track key plus what decides
@@ -338,6 +345,13 @@ class Tracker:
 
     def on_properties(self, stream_id: str, properties: dict, now: datetime) -> None:
         """Fold a ``Stream.OnProperties`` notification into the state."""
+        if stream_id == "Bluetooth" and stream_id != self._house_stream:
+            before = self._core()
+            self._bluetooth_control = properties.get("canControl") is True
+            self._refresh_controllable()
+            if self._core() != before:
+                self.now_playing_changed = True
+            return
         if stream_id != self._house_stream:
             return
         before = self._core()
@@ -512,13 +526,20 @@ class Tracker:
 
         self._rooms = _rooms_for(groups, self._house_stream)
 
+        bluetooth = by_id.get("Bluetooth")
+        self._bluetooth_control = (
+            bluetooth is not None
+            and (bluetooth.get("properties") or {}).get("canControl") is True
+        )
+
         properties = (house or {}).get("properties", {}) or {}
         self._ingest_props(properties, now, from_snapshot=True)
 
     def _ingest_props(
         self, properties: dict, now: datetime, *, from_snapshot: bool = False
     ) -> None:
-        self._controllable = properties.get("canControl") is True
+        self._house_control = properties.get("canControl") is True
+        self._refresh_controllable()
         playback = properties.get("playbackStatus")
         if playback is not None:
             self._playback_status = playback
@@ -556,6 +577,13 @@ class Tracker:
                 self._anchor_at = now
 
         self._update_status(now)
+
+    def _refresh_controllable(self) -> None:
+        # A Bluetooth track stays controllable while the phone's player exists,
+        # whichever input the House stream is following right now.
+        self._controllable = self._house_control or (
+            self._source == "bluetooth" and self._bluetooth_control
+        )
 
     def _on_new_key(self, new_key: TrackKey, now: datetime) -> None:
         # A real track change: reset the play clock and the position anchor, and
