@@ -319,3 +319,21 @@ test("Litter and its robot settings screen are routed, hidden with the module, a
   assert.equal(isSubScreen("litter-settings"), false);
   assert.equal(stripBack("litter-settings"), false);
 });
+
+// ---- Boards screen (More > Frames > Boards) ----
+
+import { backTarget as boardsBackTarget, isSubScreen as boardsIsSub } from "../../roles/room_picker/files/site/panel-model.js";
+
+test("#frame/<id>/boards is the Boards screen while boards are available, else the Frames screen", () => {
+  const on = { frame: true, boards: true };
+  assert.deepEqual(resolvePanelScreen("#frame/office/boards", on), { screen: "boards", hash: "#frame/office/boards" });
+  assert.deepEqual(resolvePanelScreen("#frame/office/boards", { frame: true, boards: false }), { screen: "frame", hash: "#frame" });
+  assert.deepEqual(resolvePanelScreen("#frame/office/boards/desk", on), { screen: "frame", hash: "#frame/office/boards/desk" });
+  assert.deepEqual(resolvePanelScreen("#frame/office/boards", { frame: false, boards: true }), { screen: "listen", hash: "#listen" });
+});
+
+test("Boards is a sub-screen whose Back returns to Frames, the others return to More", () => {
+  assert.equal(boardsIsSub("boards"), true);
+  assert.deepEqual(boardsBackTarget("boards"), { hash: "#frame", label: "Boards" });
+  assert.deepEqual(boardsBackTarget("gallery"), { hash: "#more", label: "More" });
+});

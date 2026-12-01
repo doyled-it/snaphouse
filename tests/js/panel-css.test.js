@@ -109,3 +109,24 @@ test("the progress fills glide for 1s linear only when marked, and not under red
   assert.match(raw, /\.p-now-fill\[data-glide="1"\]/);
   assert.match(raw, /prefers-reduced-motion:\s*reduce\)[\s\S]*data-glide/);
 });
+
+test("Boards screen: targets at least 76px, rows hold a 76px target, text at least 20px", () => {
+  assert.match(rule(".p-boards-btn"), /min-height:\s*76px/);
+  assert.match(rule(".p-boards-link"), /min-height:\s*76px/);
+  const row = rule(".p-brow");
+  assert.ok(Number(/min-height:\s*(\d+)px/.exec(row)[1]) >= 76);
+  for (const sel of [".p-boards-line", ".p-brow-name", ".p-brow-line", ".p-boards-btn"]) {
+    assert.ok(Number(/font-size:\s*(\d+)px/.exec(rule(sel))[1]) >= 20, sel);
+  }
+});
+
+test("Boards list scrolls inside itself and the screen never scrolls the page", () => {
+  assert.match(rule(".p-boards-list"), /overflow-y:\s*auto/);
+  assert.match(rule(".p-boards"), /height:\s*100%/);
+});
+
+test("Boards fit 800x480: line, three rows, gaps and the buttons add up to the 422px stage", () => {
+  const px = (sel, prop) => Number(new RegExp(`${prop}:\\s*(\\d+)px`).exec(rule(sel))[1]);
+  const total = px(".p-boards-line", "height") + 8 + 3 * px(".p-brow", "min-height") + 2 * 8 + 8 + px(".p-boards-btn", "min-height");
+  assert.ok(total <= 480 - 48 - 10, `needs ${total}px`);
+});

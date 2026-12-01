@@ -1036,6 +1036,24 @@ The first tap arms the button for 4 s (amber, "Tap to open" or "Tap to close"); 
 (`onGarageTap(action, true)`): never a third tap, one send, the 2 s polling after it. Phones keep the
 hub-decided confirm.
 
+**Boards on the panel** (More > Frames > Boards; the page half is "Boards page (Frame tab)" above). The Frames
+screen gets a fourth button, Boards, and `#frame/<id>/boards` is the screen `boards` (`resolvePanelScreen`; strip Back
+returns to Frames through `backTarget`). Tap a board to choose it (a tap alone never sends anything), then **Pin**
+(`pin.what == "board"`, until unpinned, through `pinBoard` and `pinBoardBody`), **Show now** (`show_board` through the
+page's `sendFrameCommand`, so `host.frameChange()`, the 90 s path for a frame that does not confirm and the plain
+copy all apply) or **Unpin** (the existing unpin request). Rules are pure in `panel-boards-model.js` (`boardsView`:
+rows with a marked pinned board, Pin and Show now off until a board is chosen, Pin off for the board already pinned,
+Unpin on only while a board is pinned; `showNowText`: the "Sent. Office shows it within about 25 seconds, held until
+9:50." line stays up while the frame changes, a failure or timeout says its own words; `boardsRouteVisible`; tests in
+`tests/js/panel-boards-model.test.js`). The section is hidden (no Boards button, the route falls back to Frames)
+when `frame-control.json` is missing, has no `boards` key, does not list the frame, or the frame's mirror is offline;
+until the first frame read finishes the route is kept so a reload does not bounce. Thumbnails are `board-preview.js`
+from invented sample values. The list scrolls inside itself past three boards (rows 100 px, buttons 76 px, text at
+least 20 px, all under `html[data-panel]`; fits 800x480 without page scroll). `panel.js` imports `panel-boards.js`;
+`rooms.js` only adds host hooks (`boardsInfo`, `showBoard`, `post`, `refreshControl`, `unpin`, `clock`, `now`) and
+never imports it (`tests/js/rooms-panel-wiring.test.js`). The panel never edits a board, a schedule, the gap or a
+calendar, and has no Settings sign-in or keyboard use here; phones and desktops do those.
+
 ## Desktop layout
 
 At 1100 px wide and over the same page becomes a desktop dashboard (design:

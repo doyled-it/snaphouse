@@ -11,7 +11,7 @@ export function isPanel(search) {
 
 export const BACK_HASH = "#more";
 
-const SUB_SCREENS = ["frame", "gallery", "settings", "health", "screen", "screensaver", "screensaver-styles"];
+const SUB_SCREENS = ["frame", "boards", "gallery", "settings", "health", "screen", "screensaver", "screensaver-styles"];
 const TOP_SCREENS = ["listen", "climate", "garage", "litter", "more"];
 // The litter box's robot settings: its own screen with its own Back to Litter, so it is
 // not one of More's sub-screens (no strip Back to More); Litter stays lit on the rail.
@@ -19,6 +19,8 @@ const LITTER_SCREENS = ["litter-settings"];
 
 function present(screen, visible) {
   if (screen === "frame") return Boolean(visible && visible.frame);
+  // Boards (the panel's subset) sits under Frames and needs the hub's boards.
+  if (screen === "boards") return Boolean(visible && visible.frame && visible.boards);
   if (screen === "climate") return Boolean(visible && visible.climate);
   if (screen === "garage") return Boolean(visible && visible.garage);
   if (screen === "litter" || screen === "litter-settings") return Boolean(visible && visible.litter);
@@ -35,6 +37,11 @@ export function resolvePanelScreen(hash, visible) {
   const [head, ...rest] = text.split("/");
   const raw = head.toLowerCase();
   const screen = raw === "art" ? "gallery" : raw;
+  // #frame/<id>/boards is the Boards screen; hidden, it is the Frames screen.
+  if (screen === "frame" && rest.length === 2 && rest[1] === "boards" && present("frame", visible)) {
+    return present("boards", visible) ? { screen: "boards", hash: `#frame/${rest[0]}/boards` } : { screen: "frame", hash: "#frame" };
+  }
+  if (screen === "boards") return { screen: "listen", hash: "#listen" };
   if (![...TOP_SCREENS, ...LITTER_SCREENS, ...SUB_SCREENS].includes(screen) || !present(screen, visible)) {
     return { screen: "listen", hash: "#listen" };
   }
@@ -93,6 +100,12 @@ export function stripParts({ thermostat = null, garage = null, now, locale } = {
     garage: word ? `Garage ${word}` : null,
     time: (now || new Date()).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" }),
   };
+}
+
+// Where a sub-screen's Back goes and what the button says: Boards returns to Frames
+// (named for the screen it is on, as the approved mockup shows), the rest to More.
+export function backTarget(screen) {
+  return screen === "boards" ? { hash: "#frame", label: "Boards" } : { hash: BACK_HASH, label: "More" };
 }
 
 // More's sub-screens put a back button where the status lives and hide the time.

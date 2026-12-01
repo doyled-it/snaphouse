@@ -1,11 +1,13 @@
 // The wall panel layout. rooms.js fetches this module only when the URL carries
 // panel=1, so phones never get the attribute, the stylesheet or any panel node.
 // Decisions live in the panel-*-model.js files; this file builds and updates DOM.
-import { BACK_HASH, SCREEN_FADE_MS, isSubScreen, railActive, railItems, resolvePanelScreen, screenFade, stripBack, stripParts } from "./panel-model.js";
+import { SCREEN_FADE_MS, backTarget, isSubScreen, railActive, railItems, resolvePanelScreen, screenFade, stripBack, stripParts } from "./panel-model.js";
 import { garageView } from "./garage-model.js";
 import { createMusicScreen } from "./panel-music.js";
 import { createClimateScreen } from "./panel-climate.js";
 import { createMoreScreens } from "./panel-more.js";
+import { createBoardsScreen } from "./panel-boards.js";
+import { boardsRouteVisible } from "./panel-boards-model.js";
 import { createGarageScreen } from "./panel-garage.js";
 import { createLitterScreens } from "./panel-litter.js";
 import { button, el, icon, setText } from "./panel-dom.js";
@@ -17,7 +19,7 @@ import { apiRequest } from "./rooms-model.js";
 
 // The page's own screen name for each panel screen, so its polling rules (pairing,
 // devices, climate, garage) keep following what is on show.
-const PHONE_SCREEN = { listen: "listen", more: "listen", health: "listen", climate: "climate", garage: "garage", litter: "litter", "litter-settings": "litter", frame: "frame", gallery: "gallery", settings: "settings", screen: "listen", screensaver: "listen", "screensaver-styles": "listen" };
+const PHONE_SCREEN = { listen: "listen", more: "listen", health: "listen", climate: "climate", garage: "garage", litter: "litter", "litter-settings": "litter", frame: "frame", boards: "frame", gallery: "gallery", settings: "settings", screen: "listen", screensaver: "listen", "screensaver-styles": "listen" };
 
 export function initPanel(host) {
   const root = document.documentElement;
@@ -34,9 +36,10 @@ export function initPanel(host) {
   const content = el("div", "p-content");
   const strip = el("div", "p-strip");
   const stripBackBtn = button("p-strip-back", "", () => {
-    window.location.hash = BACK_HASH;
+    window.location.hash = backTarget(current).hash;
   });
-  stripBackBtn.append(icon("back", 28), el("span", "p-strip-back-label", "More"));
+  const stripBackLabel = el("span", "p-strip-back-label", "More");
+  stripBackBtn.append(icon("back", 28), stripBackLabel);
   const stripStatus = el("div", "p-strip-status");
   const stripTemp = el("span", "p-strip-temp");
   const stripMode = el("span", "p-strip-mode");
@@ -99,7 +102,7 @@ export function initPanel(host) {
 
   function visible() {
     // Screen and Screensaver need this panel's id to save anything.
-    return { ...host.navVisible(), settings: settings.available() };
+    return { ...host.navVisible(), settings: settings.available(), boards: boardsRouteVisible(host.boardsInfo()) };
   }
 
   function route() {
@@ -137,6 +140,7 @@ export function initPanel(host) {
     const st = host.state;
     const back = stripBack(current);
     stripBackBtn.hidden = !back;
+    setText(stripBackLabel, backTarget(current).label);
     stripStatus.hidden = back;
     stripTime.hidden = back;
     const parts = stripParts({
@@ -221,6 +225,7 @@ export function initPanel(host) {
   createLitterScreens(api);
   createClimateScreen(api);
   createMoreScreens(api);
+  createBoardsScreen(api);
   createSettingsScreens(api);
   window.addEventListener("hashchange", route);
   host.timers.add(render, 500);

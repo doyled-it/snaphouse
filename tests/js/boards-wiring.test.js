@@ -76,9 +76,9 @@ test("Show now goes through the same send and confirm flow as Next and Back", ()
   assert.match(src, /label: boardName \? boardName\.name : null/);
 });
 
-test("the panel and phone chrome are untouched: the panel files do not mention boards", () => {
+test("the panel and phone chrome are untouched: the panel files carry no boards editing, card or calendar code", () => {
   for (const f of readdirSync(SITE).filter((n) => n.startsWith("panel"))) {
-    assert.doesNotMatch(readFileSync(path.join(SITE, f), "utf8"), /boards-|calendars-|board-editor/, f);
+    assert.doesNotMatch(readFileSync(path.join(SITE, f), "utf8"), /boards-editor|boards-card|calendars-|board-editor/, f);
   }
   assert.doesNotMatch(read("nav-model.js"), /TAB_ORDER = \[[^\]]*boards/i);
 });

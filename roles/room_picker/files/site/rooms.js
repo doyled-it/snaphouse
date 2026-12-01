@@ -2489,6 +2489,23 @@ if (new URLSearchParams(location.search).get("panel") === "1") {
         mirrorSrc: () => state.mirrorSrc,
         frameCommand: (action) => runArtCommand(action),
         frameChange: currentChangeView,
+        // The Boards screen's inputs and actions (the rules are pure, in the panel's own boards model).
+        boardsInfo: () => {
+          const row = frameList(state.frameControl, state.mirrors).find((r) => r.id === state.selectedFrame);
+          return {
+            control: state.frameControl,
+            frame: state.selectedFrame,
+            frameLabel: frameRow(state.selectedFrame).label,
+            offline: row ? row.offline : true,
+            probed: state.framesProbed,
+          };
+        },
+        showBoard: (board) => boardsDeps.sendShowBoard(state.selectedFrame, board),
+        post: (path, body) => boardsDeps.post(path, body),
+        refreshControl: () => refreshFrameControl(),
+        unpin: () => unpinFrame(),
+        clock: (iso) => clock12FromIso(iso),
+        now: () => Date.now(),
         pinned: () => els.keepToggle.dataset.pinned === "1",
         keep: toggleKeepShowing,
         library: () => (state.artIndex ? piecesInFolder(state.artIndex, ALL_FOLDERS) : []),
