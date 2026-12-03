@@ -71,7 +71,7 @@ jobs:
       - name: Check shell scripts
         run: |
           shopt -s globstar nullglob
-          files=(bootstrap.sh bin/* tests/container/*.sh roles/*/files/**/*.sh)
+          files=(bootstrap.sh bin/* tests/container/*.sh tools/mac-feed/*.sh roles/*/files/**/*.sh)
           printf 'checking: %s\n' "${files[@]}"
           shellcheck "${files[@]}"
 

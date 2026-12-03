@@ -787,6 +787,13 @@ board is up, and not at all otherwise.
   "last_post_age_s": int|null}`, the age of the last accepted post including a clear; no secret, no values.
   The secret is made by `snaphouse feed setup` on the hub and replaced by `snaphouse feed rotate`; it is
   printed once to a terminal for the Mac install.
+  **Who posts.** The Mac job in `tools/mac-feed/` (launchd, every 120 s, `macfeed.py`), which reads gantry's
+  `usage.limits` (the Claude agent, status `ok`, buckets `five_hour` and `seven_day`) and posts the mapping above. It
+  posts a limit only with a usable percent and reset time (a bucket with a null or bad reset is skipped, so a
+  good sibling still posts). When gantry gives nothing usable (limits off, scope missing,
+  service down, bad reply) it posts nothing for the first two runs in a row and `{"claude": null}` from the third, and
+  keeps posting null each run until gantry recovers; a first good run posts the limits again. A hub error never
+  counts toward that rule. The block's staleness (`stale_after_s` 600) covers a Mac that is off or asleep.
 - *Indoor, garage, litter.* Copied from `homebody.json` (the hub reads the file, never homebody's API)
   and republished within about 5 s of a change to it, using only the tile fields shown. `indoor` is the
   thermostat's `temperature_f`, `setpoint_f` and `mode`. `garage` is `door.state`, `since`,
