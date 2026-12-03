@@ -6,8 +6,7 @@ per block key (calendar, indoor, garage, litter, printer, claude), each
 own builder function in :data:`BUILDERS`, so a later change adds or fills one
 block without touching the others, and a builder that fails blanks only its own
 block. The printer block comes from the Bambu reader (``snaphouse.bambu``); the claude
-block is a placeholder that keeps whatever a later change published (read back from
-the previous document).
+block comes from the Mac feed (``snaphouse.claudefeed``, posted to the boards service).
 
 Sources: the calendar views the boards service keeps, and the hub's own
 ``homebody.json`` (read from disk, never through homebody's API). The garage and
@@ -42,7 +41,7 @@ STALE_AFTER_S = {
     "garage": 300,
     "litter": 900,
     "printer": 300,
-    "claude": 300,
+    "claude": 600,
 }
 MAX_EVENTS = 12
 MAX_SOURCE_BYTES = 1024 * 1024
@@ -71,6 +70,9 @@ class Context:
     #: The Bambu reader's answer: (time of its last message, block data or None). None
     #: when no printer is configured.
     printer: Optional[tuple] = None
+    #: The Claude feed's answer: (time of the post that last changed what is shown, the
+    #: block data or None). None until the Mac has posted once.
+    claude: Optional[tuple] = None
 
 
 def _z(instant: datetime) -> str:
@@ -204,19 +206,6 @@ def litter_block(ctx: Context) -> dict:
     return _block("litter", _updated(doc), data)
 
 
-def _kept_or_placeholder(name: str, ctx: Context) -> dict:
-    """A block a later change fills elsewhere: keep what is published, else a placeholder."""
-    previous = ctx.previous.get("blocks") if isinstance(ctx.previous, dict) else None
-    block = previous.get(name) if isinstance(previous, dict) else None
-    if (
-        isinstance(block, dict)
-        and set(block) == {"as_of", "stale_after_s", "data"}
-        and (block["data"] is None or isinstance(block["data"], dict))
-    ):
-        return block
-    return _block(name, None, None)
-
-
 PRINTER_STATES = ("idle", "printing", "paused", "finished", "failed")
 PRINTER_NAME_MAX = 60
 
@@ -248,7 +237,11 @@ def printer_block(ctx: Context) -> dict:
 
 
 def claude_block(ctx: Context) -> dict:
-    return _kept_or_placeholder("claude", ctx)
+    """The Mac feed's view (``snaphouse.claudefeed``); no post yet means a null block."""
+    if not isinstance(ctx.claude, tuple) or len(ctx.claude) != 2:
+        return _block("claude", None, None)
+    as_of, data = ctx.claude
+    return _block("claude", _z(as_of) if isinstance(as_of, datetime) else None, data if isinstance(data, dict) else None)
 
 
 BUILDERS: Dict[str, Callable[[Context], dict]] = {

@@ -85,7 +85,7 @@
 
 # The service runs its code in place from /opt/snaphouse, so restart it when its
 # modules change on a self-update. boards.py is the service, boarddata.py builds the
-# document, icscal.py reads the calendars, bambu.py and mqttmini.py read the printer. Gated on the on-device checkout (absent
+# document, icscal.py reads the calendars, bambu.py and mqttmini.py read the printer, claudefeed.py is the Mac feed. Gated on the on-device checkout (absent
 # in the CI container).
 - name: Record the boards module digests so the service restarts when they change
   ansible.builtin.copy:
@@ -100,6 +100,7 @@
     - icscal.py
     - bambu.py
     - mqttmini.py
+    - claudefeed.py
   when: common_systemd_init
   notify: Restart the boards service
 

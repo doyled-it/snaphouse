@@ -1257,13 +1257,35 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
 - **The document.** `boarddata.build_document` has one builder per block (`BUILDERS`); a failing builder
   blanks only its own block. Indoor, garage and litter are copied (tile fields only, no cat names or
   weights) from homebody's own `homebody.json`, read from disk and re-read when its mtime changes (polled
-  every 5 s); `printer` and `claude` are placeholders that keep whatever a later change puts there. The
+  every 5 s); `printer` comes from the Bambu reader and `claude` from the Mac feed ("Boards feed" below). The
   file is written atomically with mode 0644 and left alone while the blocks are unchanged, apart from a
   refreshed `generated_at` at most once a minute.
 - **nginx.** `boards.conf` also answers 404 to `location ^~ /boards/`, so the public boards directory is never
   served by path (it sits under the web root) even on a host without room_picker.
 - **Verify.** `board_data.sh` checks the unit is active and the file is fresh. It reads the file and does
   not curl it, because a request from the hub itself reads as the tunnel and gets 403 by design.
+
+## Boards feed
+
+The Mac posts Claude usage to the hub (`POST /api/boards/feed`, `lib/snaphouse/claudefeed.py`, handled by the boards
+service; contract in `docs/cross-repo-features.md`, "Board data file", *Claude*). The Mac job is a separate change.
+
+- **Secret.** `/var/lib/snaphouse/boards/feed-secret`, 64 hex characters, mode 0600 in the 0700 boards directory, owned
+  by the service user. It is sent in `X-Snaphouse-Feed` and compared with `hmac.compare_digest`; a missing and a wrong
+  secret get the same 403. It is never logged, never returned by any route, never in the repo or a test fixture (tests
+  use an invented canary). A file that is missing, loose, a link or malformed reads as "not set up" and the endpoint
+  answers 404, never a default. The service re-reads it on each request, so `rotate` needs no restart.
+- **CLI** (`snaphouse feed`, root, hub): `setup` creates the secret and prints it once, `rotate` replaces it and prints
+  the new one once, `status` says whether a secret exists and the age of the last post. Setup and rotate refuse unless
+  stdout is a terminal, so the secret never reaches a pipe or a log. There is no `show`; a lost secret is rotated. The
+  file is written with `write_private` (mode 0600 from the first byte, `fchown` on the open descriptor, never by path).
+- **Limits.** Home origin only (403 for the tunnel or a missing header, before the secret is looked at). After 5 wrong
+  secrets within a minute the endpoint answers 429 for the rest of that minute, even to the right secret (one global
+  counter; the cost is that a LAN client can hold the feed off a minute at a time). A request with no secret header gets the same 403 but is never counted, so a web page cannot lock the Mac out. A reset time outside 2000 to 2100 (UTC) is a 400, and a repeated JSON key is a 400. The body is at most 4 KB,
+  `Content-Length` is required, and the whole body must arrive within 5 s. nginx has its own 4k cap on the exact
+  `/api/boards/feed` location.
+- **Stored.** Only the last accepted document, in `claude.json` (0600, atomic), so a restart keeps it. Logs carry counts and
+  status codes ("feed post accepted limits=2"), never the secret, a percentage or a reset time. No outbound network change.
 
 ## Printer reader
 

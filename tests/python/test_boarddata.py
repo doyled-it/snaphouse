@@ -65,20 +65,25 @@ def test_document_has_every_block_with_the_envelope():
 
 def test_placeholders_for_printer_and_claude():
     doc = boarddata.build_document(ctx())
-    for name in ("printer", "claude"):
-        assert doc["blocks"][name] == {"as_of": None, "stale_after_s": 300, "data": None}
-
-
-def test_a_later_pr_block_survives_a_rebuild():
-    previous = {"blocks": {"claude": {"as_of": "2026-03-08T13:59:00Z", "stale_after_s": 300, "data": {"used": 1}}}}
-    doc = boarddata.build_document(ctx(previous=previous))
-    assert doc["blocks"]["claude"]["data"] == {"used": 1}
-    # The printer block is the reader's alone: a previous document never fills it.
     assert doc["blocks"]["printer"] == {"as_of": None, "stale_after_s": 300, "data": None}
-    # A malformed previous block is replaced by the placeholder.
-    bad = {"blocks": {"printer": "x", "claude": {"data": 1}}}
-    doc = boarddata.build_document(ctx(previous=bad))
-    assert doc["blocks"]["printer"]["data"] is None and doc["blocks"]["claude"]["data"] is None
+    assert doc["blocks"]["claude"] == {"as_of": None, "stale_after_s": 600, "data": None}
+
+
+def test_a_previous_document_never_fills_the_printer_or_claude_blocks():
+    previous = {"blocks": {"claude": {"as_of": "2026-03-08T13:59:00Z", "stale_after_s": 600, "data": {"used": 1}},
+                           "printer": {"as_of": "2026-03-08T13:59:00Z", "stale_after_s": 300, "data": {"x": 1}}}}
+    doc = boarddata.build_document(ctx(previous=previous))
+    assert doc["blocks"]["claude"]["data"] is None and doc["blocks"]["printer"]["data"] is None
+
+
+def test_claude_block_comes_from_the_feed():
+    data = {"limits": [{"id": "weekly", "label": "Week", "percent": 7, "resets_at": "2026-03-12T14:00:00Z"}]}
+    doc = boarddata.build_document(ctx(claude=(NOW, data)))
+    assert doc["blocks"]["claude"] == {"as_of": "2026-03-08T14:00:00Z", "stale_after_s": 600, "data": data}
+    cleared = boarddata.build_document(ctx(claude=(NOW, None)))
+    assert cleared["blocks"]["claude"] == {"as_of": "2026-03-08T14:00:00Z", "stale_after_s": 600, "data": None}
+    bad = boarddata.build_document(ctx(claude=("x", [1])))
+    assert bad["blocks"]["claude"] == {"as_of": None, "stale_after_s": 600, "data": None}
 
 
 PRINTER_DATA = {"state": "printing", "percent": 42, "minutes_left": 75, "name": "Example part",
