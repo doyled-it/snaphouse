@@ -252,6 +252,17 @@ Level 1's calls (marked so the owner can check them at approval):
     (`X-APPLE-CALENDAR-COLOR` or RFC 7986 `COLOR`), with an owner override in the Calendars
     settings. The Claude tile is an orange-like red and yellow dither.
 
+11. **Clock format (Owner, 2026-12-02).** Boards show times in 12 hour form with am/pm everywhere: the
+    time block (`6:45 PM`), calendar rows (`1:30 PM`), the all-day strip and the stale strip
+    (`no data since 9:12 AM`). Narrow tiles may draw a smaller AM/PM beside the digits, but a time is
+    never truncated or left without am/pm. This supersedes the 24 hour calendar times chosen during
+    the N3 review and the bare `6:45` of the first time block. The shown values are unchanged (the
+    time block still changes every 15 minutes); only the rendering changes.
+12. **A stale block keeps its last value (Owner, 2026-12-02, confirms gate U).** A stale tile draws
+    its last value, frozen at the time of the last good data, under a yellow strip reading
+    `<Block>: no data since <time>`; a block with no data at all reads "No data". Calendar with no
+    calendars linked reads "No calendars yet" (live, not stale).
+
 **LAN access (Owner, 2026-11-30):** home Wi-Fi access to `board-data.json` is fine, the same rule as
 `homebody.json`; only the tunnel is refused. No per-frame key.
 
