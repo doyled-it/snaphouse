@@ -1599,3 +1599,107 @@ html[data-panel] .p-litter-setnote {
 html[data-panel] .p-litter[data-solo="true"] .p-litter-info {
   grid-column: 1 / -1;
 }
+
+/* ---- Boards (More > Frames > Boards) ---- */
+html[data-panel] .p-boards {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-panel] .p-boards-line {
+  flex: none;
+  min-height: 28px;
+  max-height: 56px;
+  line-height: 28px;
+  font-size: 20px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: oklch(0.88 0.02 var(--h, 255));
+}
+html[data-panel] .p-boards-line[data-tone="warn"] {
+  color: oklch(0.85 0.14 85);
+}
+html[data-panel] .p-boards-list {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-panel] .p-brow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 92px;
+  padding: 8px 14px;
+  border: 3px solid transparent;
+  border-radius: 14px;
+  background: oklch(0.26 0.04 var(--h, 255));
+  color: inherit;
+  text-align: left;
+}
+html[data-panel] .p-brow:active {
+  filter: brightness(1.3);
+}
+html[data-panel] .p-brow[data-selected="true"] {
+  border-color: oklch(0.8 0.12 var(--h, 255));
+}
+html[data-panel] .p-brow[data-pinned="true"] {
+  background: oklch(0.34 0.05 var(--h, 255));
+}
+html[data-panel] .p-brow-thumb {
+  flex: none;
+  width: 112px;
+  display: block;
+}
+html[data-panel] .p-brow-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+html[data-panel] .p-brow-name {
+  font-size: 28px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-panel] .p-brow-line {
+  font-size: 22px;
+  color: oklch(0.82 0.02 var(--h, 255));
+}
+html[data-panel] .p-boards-actions {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+html[data-panel] .p-boards-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 76px;
+  line-height: 1.15;
+  border: 0;
+  border-radius: 14px;
+  background: oklch(0.34 0.05 var(--h, 255));
+  color: inherit;
+  font-size: 24px;
+  font-weight: 700;
+}
+html[data-panel] .p-boards-btn:disabled {
+  opacity: 0.4;
+}
+html[data-panel] .p-boards-btn.p-accent {
+  background: oklch(0.72 0.14 var(--h, 255));
+  color: oklch(0.15 0.02 var(--h, 255));
+}
+html[data-panel] .p-boards-link {
+  flex: 1 1 0;
+  min-height: 76px;
+}

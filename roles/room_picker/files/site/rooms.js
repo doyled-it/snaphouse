@@ -2039,14 +2039,21 @@ async function pinCurrent() {
   refreshFrame();
 }
 
-async function unpinFrame() {
+// `undo: false` is for the wall panel: no Undo toast (it sits on the panel's Pin button) and a
+// refusal is returned for the panel's own status line instead of a toast.
+async function unpinFrame({ undo = true } = {}) {
   const body = frameUnpinBody(state.selectedFrame);
   if (!body) {
-    return;
+    return { ok: false, error: "Nothing to unpin." };
   }
   const before = selectedFramePin();
   const undoBody = repinBody(state.selectedFrame, before, Date.now());
   const result = await postApi("/api/frame/unpin", body);
+  if (!undo) {
+    await refreshFrameControl();
+    refreshFrame();
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
   if (result.ok) {
     showToast(
       "Unpinned.",
@@ -2066,6 +2073,7 @@ async function unpinFrame() {
   }
   await refreshFrameControl();
   refreshFrame();
+  return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
 // --------------------------------------------------------------------------- //
@@ -2489,6 +2497,23 @@ if (new URLSearchParams(location.search).get("panel") === "1") {
         mirrorSrc: () => state.mirrorSrc,
         frameCommand: (action) => runArtCommand(action),
         frameChange: currentChangeView,
+        // The Boards screen's inputs and actions (the rules are pure, in the panel's own boards model).
+        boardsInfo: () => {
+          const row = frameList(state.frameControl, state.mirrors).find((r) => r.id === state.selectedFrame);
+          return {
+            control: state.frameControl,
+            frame: state.selectedFrame,
+            frameLabel: frameRow(state.selectedFrame).label,
+            offline: row ? row.offline : true,
+            probed: state.framesProbed,
+          };
+        },
+        showBoard: (board) => boardsDeps.sendShowBoard(state.selectedFrame, board),
+        post: (path, body) => boardsDeps.post(path, body),
+        refreshControl: () => refreshFrameControl(),
+        unpin: () => unpinFrame({ undo: false }),
+        clock: (iso) => clock12FromIso(iso),
+        now: () => Date.now(),
         pinned: () => els.keepToggle.dataset.pinned === "1",
         keep: toggleKeepShowing,
         library: () => (state.artIndex ? piecesInFolder(state.artIndex, ALL_FOLDERS) : []),

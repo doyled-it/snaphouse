@@ -1036,6 +1036,34 @@ The first tap arms the button for 4 s (amber, "Tap to open" or "Tap to close"); 
 (`onGarageTap(action, true)`): never a third tap, one send, the 2 s polling after it. Phones keep the
 hub-decided confirm.
 
+**Boards on the panel** (More > Frames > Boards; the page half is "Boards page (Frame tab)" above). The Frames
+screen gets a fourth button, Boards, and `#frame/<id>/boards` is the screen `boards` (`resolvePanelScreen`; strip Back
+returns to Frames through `backTarget`, and with two or more frames the strip title reads "Boards: <frame>"). Tap a
+board to choose it (a tap alone never sends anything), then **Pin to <frame>** (`pin.what == "board"`, until unpinned,
+through `pinBoard` and `pinBoardBody`), **Show now on <frame>** (`show_board` through the page's `sendFrameCommand`, so
+`host.frameChange()`, the 90 s path for a frame that does not confirm and the plain copy all apply) or **Unpin from
+<frame>** (the existing unpin request). Rules are pure in `panel-boards-model.js`: `boardsView` takes `now` and reads
+the pin through the page's `pinSummary`, so a timed pin says "Pinned: Desk day until 9:50", a forever pin "until you
+unpin", and an expired one is no pin. Pin and Show now are off until a board is chosen, Pin is off for the board
+already pinned forever (on for a timed pin, so it can be made permanent), and Unpin is on for any live pin (a picture
+pin too; choosing a board then says pinning it replaces what is pinned there). `showNowText` keeps the "Sent. Office
+shows it within about 25 seconds, held until 9:50." line up while the frame changes (a failure or timeout says its own
+words); the Sent line is cleared by a Pin, an Unpin and when the board change settles. `boardsRouteVisible` keeps the
+route until the first frame read finishes. Tests: `tests/js/panel-boards-model.test.js` and, under a fake DOM,
+`tests/js/panel-boards.test.js` (a row tap sends nothing, Pin posts once, a busy screen ignores a second tap, errors
+show in the line, rows keep their nodes and scroll). The section is hidden (no Boards button, the route falls back to
+Frames) when `frame-control.json` is missing, has no `boards` key, does not list the frame, or the frame's mirror is
+offline. Thumbnails are `board-preview.js` from invented sample values. A row is a `div role="button"` (its preview is
+made of divs, which a `button` may not hold) kept by board id across list changes. The panel's Unpin calls
+`unpinFrame({ undo: false })`: no Undo toast (it sat on the Pin button and captured the tap) and a refusal shows in the
+status line. Sizes (`html[data-panel]`, pinned by `tests/js/panel-css.test.js`, which computes the row height from the
+CSS): rows 92 px (thumbnail 112 px wide), buttons 76 px, text at least 20 px, the status line one or two lines. Three
+boards fit 800x480 with a one-line status (412 of 422 px); a two-line status or more than three boards scroll the list
+inside itself, never the page. `panel.js` imports `panel-boards.js`; `rooms.js` only adds host hooks (`boardsInfo`,
+`showBoard`, `post`, `refreshControl`, `unpin`, `clock`, `now`) and never imports it
+(`tests/js/rooms-panel-wiring.test.js`). The panel never edits a board, a schedule, the gap or a calendar; phones and
+desktops do those.
+
 ## Desktop layout
 
 At 1100 px wide and over the same page becomes a desktop dashboard (design:

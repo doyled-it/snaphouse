@@ -109,3 +109,46 @@ test("the progress fills glide for 1s linear only when marked, and not under red
   assert.match(raw, /\.p-now-fill\[data-glide="1"\]/);
   assert.match(raw, /prefers-reduced-motion:\s*reduce\)[\s\S]*data-glide/);
 });
+
+test("Boards screen: targets at least 76px, rows hold a 76px target, text at least 20px", () => {
+  assert.match(rule(".p-boards-btn"), /min-height:\s*76px/);
+  assert.match(rule(".p-boards-link"), /min-height:\s*76px/);
+  const row = rule(".p-brow");
+  assert.ok(Number(/min-height:\s*(\d+)px/.exec(row)[1]) >= 76);
+  for (const sel of [".p-boards-line", ".p-brow-name", ".p-brow-line", ".p-boards-btn"]) {
+    assert.ok(Number(/font-size:\s*(\d+)px/.exec(rule(sel))[1]) >= 20, sel);
+  }
+});
+
+test("Boards list scrolls inside itself and the screen never scrolls the page", () => {
+  assert.match(rule(".p-boards-list"), /overflow-y:\s*auto/);
+  assert.match(rule(".p-boards"), /height:\s*100%/);
+});
+
+test("Boards status line takes two lines: no nowrap, clamp 2, at least 20px", () => {
+  const body = rule(".p-boards-line");
+  assert.doesNotMatch(body, /nowrap/);
+  assert.match(body, /-webkit-line-clamp:\s*2/);
+  assert.match(body, /max-height:\s*56px/);
+  assert.match(body, /line-height:\s*28px/);
+  assert.ok(Number(/font-size:\s*(\d+)px/.exec(body)[1]) >= 20);
+});
+
+test("Boards buttons let a frame name wrap to two lines", () => {
+  const body = rule(".p-boards-btn");
+  assert.doesNotMatch(body, /nowrap/);
+  assert.ok(Number(/font-size:\s*(\d+)px/.exec(body)[1]) >= 20);
+});
+
+test("Boards fit 800x480: with the real row height, a one-line status, three rows and the buttons fit the 422px stage", () => {
+  const px = (sel, prop) => Number(new RegExp(`(?:^|[\\s;])${prop}:\\s*(\\d+)px`).exec(rule(sel))[1]);
+  const pad = Number(/padding:\s*(\d+)px/.exec(rule(".p-brow"))[1]);
+  const border = Number(/border:\s*(\d+)px/.exec(rule(".p-brow"))[1]);
+  // The thumbnail is a 5:3 preview at its CSS width.
+  const thumbH = Math.ceil((px(".p-brow-thumb", "width") * 3) / 5);
+  const row = Math.max(px(".p-brow", "min-height"), thumbH + 2 * pad + 2 * border);
+  const gap = px(".p-boards", "gap");
+  const total = px(".p-boards-line", "min-height") + gap + (3 * row + 2 * px(".p-boards-list", "gap")) + gap + px(".p-boards-btn", "min-height");
+  assert.ok(total <= 480 - 48 - 10, `three boards need ${total}px (row ${row}px)`);
+  assert.ok(row >= 76, "a row stays a 76px target");
+});

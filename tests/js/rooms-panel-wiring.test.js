@@ -65,3 +65,29 @@ test("the page shows the settings pages only with a panel id, and previews throu
   assert.match(panel, /settings:\s*settings\.available\(\)/);
   assert.match(panel, /127\.0\.0\.1/);
 });
+
+test("the Boards screen loads only through panel.js, never from rooms.js", () => {
+  assert.doesNotMatch(rooms, /panel-boards/);
+  const panel = readFileSync(new URL("panel.js", site), "utf8");
+  assert.match(panel, /from "\.\/panel-boards\.js"/);
+  assert.match(panel, /createBoardsScreen\(/);
+  const screen = readFileSync(new URL("panel-boards.js", site), "utf8");
+  // It reuses the page's request flows and the preview; it carries no editing code.
+  assert.match(screen, /from "\.\/boards-flows\.js"/);
+  assert.match(screen, /from "\.\/board-preview\.js"/);
+  assert.doesNotMatch(screen, /saveBoard|deleteBoard|createScheduleWriter|createGapSaver|calendars/);
+});
+
+test("rooms.js gives the panel host the Boards hooks and sends Show now through sendFrameCommand", () => {
+  assert.match(rooms, /boardsInfo:\s*\(\)/);
+  assert.match(rooms, /showBoard:\s*\(board\)\s*=>\s*boardsDeps\.sendShowBoard\(/);
+});
+
+test("the panel's Unpin never raises the Undo toast (it would sit on the Pin button), and a refusal comes back to the line", () => {
+  assert.match(rooms, /unpin:\s*\(\)\s*=>\s*unpinFrame\(\{\s*undo:\s*false\s*\}\)/);
+  const fn = rooms.slice(rooms.indexOf("async function unpinFrame("));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  assert.match(body, /\{\s*undo\s*=\s*true\s*\}\s*=\s*\{\}/);
+  assert.match(body, /if \(!undo\)/);
+  assert.match(body, /ok: false, error: result\.error/);
+});

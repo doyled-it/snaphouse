@@ -7,6 +7,7 @@ import { galleryHash, pieceIdFromHash } from "./gallery-viewer.js";
 import { galleryPage, moreTiles, showButtons } from "./panel-gallery-model.js";
 import { button, el, icon, setText } from "./panel-dom.js";
 import { tileLines } from "./panel-settings-model.js";
+import { boardsView } from "./panel-boards-model.js";
 
 const TILE_ICONS = {
   frames: "M4 5h16v14H4zM8 15l3-3 2 2 3-3",
@@ -85,7 +86,11 @@ export function createMoreScreens(panel) {
   const back = button("p-big", "Back", () => host.frameCommand("previous"));
   const nextBtn = button("p-big p-accent", "Next picture", () => host.frameCommand("next"));
   const keep = button("p-big", "Keep this one", () => host.keep());
-  actions.append(back, nextBtn, keep);
+  // Opens the Boards screen; absent while the hub has no boards or the frame is offline.
+  const boardsLink = button("p-big p-boards-link", "Boards", () => {
+    window.location.hash = `#frame/${host.selectedFrame()}/boards`;
+  });
+  actions.append(back, nextBtn, keep, boardsLink);
   frameBody.append(mirror, actions);
   frame.append(tabs, frameBody);
   let tabsKey = "";
@@ -111,6 +116,7 @@ export function createMoreScreens(panel) {
     mirrorImg.hidden = !src;
     mirrorOff.hidden = Boolean(src);
     if (src && mirrorImg.getAttribute("src") !== src) mirrorImg.src = src;
+    boardsLink.hidden = !boardsView({ ...host.boardsInfo(), selected: null }).visible;
     setText(keep, host.pinned() ? "Unpin" : "Keep this one");
     const view = host.frameChange();
     change.hidden = !view;

@@ -99,6 +99,11 @@ export class FakeElement {
     }
   }
 
+  appendChild(node) {
+    this.append(node);
+    return node;
+  }
+
   replaceChildren(...nodes) {
     this.children = [];
     this._text = "";
