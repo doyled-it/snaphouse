@@ -103,3 +103,61 @@ export function litterTabVisible(litter, probed) {
   }
   return Boolean(litter);
 }
+
+// The Frame tab has one sub-view: the board editor, at #frame/<id>/boards/<board>
+// (or /boards/new for a board that does not exist yet). The ids are checked against
+// the same pattern the hub uses, so nothing else in a hash is ever built into a
+// request or a path. Anything that is not exactly that shape is the Frame tab itself.
+const ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+
+export function frameView(hash) {
+  const text = typeof hash === "string" ? hash.replace(/^#/, "") : "";
+  const parts = text.split("/");
+  if (parts[0] !== "frame") {
+    return { kind: "main", frame: null };
+  }
+  const frame = parts[1] !== undefined && ID_RE.test(parts[1]) ? parts[1] : null;
+  if (frame && parts[2] === "boards" && parts.length === 4 && (parts[3] === "new" || ID_RE.test(parts[3]))) {
+    return { kind: "editor", frame, board: parts[3] };
+  }
+  return { kind: "main", frame };
+}
+
+// The hash that opens the editor for `board` (null for a new board) from `frame`.
+export function boardEditorHash(frame, board) {
+  if (typeof frame !== "string" || !ID_RE.test(frame)) {
+    return "#frame";
+  }
+  if (board === null || board === undefined) {
+    return `#frame/${frame}/boards/new`;
+  }
+  if (typeof board !== "string" || !ID_RE.test(board)) {
+    return `#frame/${frame}`;
+  }
+  return `#frame/${frame}/boards/${board}`;
+}
+
+// Unsaved changes in the board editor. Every way out of it is a hash change (the Boards
+// link, a tab, a frame, Back), so one rule holds them all: with changes pending, only the
+// editor's own hash is let through. `here` is { frame, board } of the open editor, or null.
+export function guardLeave({ here, dirty, nextHash }) {
+  if (!here || !dirty) {
+    return { allow: true };
+  }
+  const next = frameView(nextHash);
+  const same = next.kind === "editor" && next.frame === here.frame && next.board === here.board;
+  return { allow: same };
+}
+
+// An editor hash that names a frame the page does not know is the selected frame's editor
+// instead, so Show now and Back never use a frame that is not there. Null when the hash is
+// fine, or while the frames are not known yet.
+export function normalizeEditorHash(view, knownFrames, selected) {
+  if (!view || view.kind !== "editor" || !Array.isArray(knownFrames) || knownFrames.length === 0) {
+    return null;
+  }
+  if (knownFrames.includes(view.frame)) {
+    return null;
+  }
+  return boardEditorHash(knownFrames.includes(selected) ? selected : knownFrames[0], view.board === "new" ? null : view.board);
+}

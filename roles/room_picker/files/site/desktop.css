@@ -671,6 +671,44 @@
     grid-row: 2;
   }
 
+  /* Frame boards: the board list and Show now under the art card, the schedule and
+     the gap beside them. The editor takes the whole width. */
+  html:not([data-panel]) #screen-frame > #boards {
+    grid-column: 1;
+    grid-row: 4;
+  }
+
+  html:not([data-panel]) #screen-frame > #boards-now {
+    grid-column: 1;
+    grid-row: 5;
+  }
+
+  html:not([data-panel]) #screen-frame > #schedule {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  html:not([data-panel]) #screen-frame > #gap {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  html:not([data-panel]) #screen-frame > #board-editor {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  /* Settings: the calendars and the Claude usage line under the phones lists. */
+  html:not([data-panel]) #calendars {
+    grid-column: 2;
+    grid-row: 5;
+  }
+
+  html:not([data-panel]) #feed-status {
+    grid-column: 2;
+    grid-row: 6;
+  }
+
   /* Gallery: the grid fills the width with larger tiles. */
   html:not([data-panel]) #library .grid {
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));

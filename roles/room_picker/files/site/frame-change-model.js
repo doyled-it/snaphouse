@@ -26,7 +26,7 @@ const WAITING_WHAT = {
   screen: "another screen",
 };
 
-export function startChange({ frameId, action, seq, targetId, nowMs }) {
+export function startChange({ frameId, action, seq, targetId, label = null, nowMs }) {
   const hasTarget = typeof targetId === "string" && targetId.length > 0;
   return {
     frameId,
@@ -38,6 +38,8 @@ export function startChange({ frameId, action, seq, targetId, nowMs }) {
     endedMs: null,
     reason: null,
     changingMs: hasTarget ? nowMs : null,
+    // The name of what is being shown when it is not a picture (a board), for the text.
+    label: typeof label === "string" && label ? label : null,
   };
 }
 
@@ -111,8 +113,9 @@ export function progressOf(change, nowMs) {
 // null for an id it does not know. Returns { phase, text, thumb, busy, progress,
 // ends }.
 export function viewOf(change, { frameLabel, lookup, nowMs = 0 }) {
-  const piece = change && change.targetId && lookup ? lookup(change.targetId) : null;
-  const title = piece && typeof piece.title === "string" && piece.title ? piece.title : null;
+  const board = change.action === "show_board";
+  const piece = !board && change && change.targetId && lookup ? lookup(change.targetId) : null;
+  const title = board ? change.label : piece && typeof piece.title === "string" && piece.title ? piece.title : null;
   const thumb = piece && typeof piece.thumb === "string" && piece.thumb ? piece.thumb : null;
   const base = {
     phase: change.phase,
@@ -140,7 +143,9 @@ export function viewOf(change, { frameLabel, lookup, nowMs = 0 }) {
       return {
         ...base,
         phase: "timeout",
-        text: "The frame did not confirm the change. It may be busy or offline.",
+        text: board
+          ? "The frame did not confirm the board. It may be busy, offline, or not updated for boards yet."
+          : "The frame did not confirm the change. It may be busy or offline.",
         ends: true,
       };
   }

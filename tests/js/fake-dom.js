@@ -32,6 +32,19 @@ export class FakeElement {
     this._text = "";
     const self = this;
     this.classList = {
+      add(...names) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        for (const n of names) set.add(n);
+        self.className = [...set].join(" ");
+      },
+      remove(...names) {
+        const set = new Set(self.className.split(/\s+/).filter(Boolean));
+        for (const n of names) set.delete(n);
+        self.className = [...set].join(" ");
+      },
+      contains(name) {
+        return self.className.split(/\s+/).includes(name);
+      },
       toggle(name, on) {
         const set = new Set(self.className.split(/\s+/).filter(Boolean));
         if (on === undefined ? !set.has(name) : on) set.add(name);
@@ -60,6 +73,23 @@ export class FakeElement {
 
   removeAttribute(k) {
     delete this.attrs[k];
+  }
+
+  prepend(...nodes) {
+    for (const n of nodes) if (n instanceof FakeElement) n.parentElement = this;
+    this.children.unshift(...nodes);
+  }
+
+  closest() {
+    return null;
+  }
+
+  hasAttribute(k) {
+    return k in this.attrs;
+  }
+
+  get clientWidth() {
+    return 800;
   }
 
   append(...nodes) {

@@ -148,6 +148,7 @@ test("parseFrameControl parses an active pin and rejects a bad one", () => {
   assert.deepEqual(good.frames.nightstand.pin, {
     what: "weather",
     piece: null,
+    board: null,
     until: "2026-11-10T16:12:00-08:00",
     seq: 3,
     setAt: "2026-11-10T14:00:00-08:00",
@@ -486,4 +487,54 @@ test("pinControlState says Keep showing art while the frame shows now playing", 
   assert.equal(pinControlState(fc, null, true).label, "Keep showing this");
   assert.equal(pinControlState(fc, null).label, "Keep showing this");
   assert.equal(pinControlState(fc, { what: "art", until: null }, false).label, "Unpin");
+});
+
+// ---- boards in the frame-control document ---------------------------------- //
+
+test("parseFrameControl carries the boards and each frame's schedule and gap", () => {
+  const result = parseFrameControl({
+    settings: {},
+    boards: [{ id: "desk", name: "Desk day", layout: "six", slots: [null, null, null, null, null, null] }],
+    frames: {
+      office: {
+        pin: { what: "board", piece: null, board: "desk", until: null, seq: 3, set_at: "2026-12-01T09:00:00-08:00" },
+        schedule: [{ id: "s1", board: "desk", days: ["mon"], start: "09:00", end: "10:00", alternate_art_minutes: null }],
+        gap_minutes: 10,
+      },
+      bedroom: { pin: null },
+    },
+  });
+  assert.equal(result.boards.length, 1);
+  assert.equal(result.frames.office.schedule.length, 1);
+  assert.equal(result.frames.office.gap, 10);
+  assert.equal(result.frames.office.pin.what, "board");
+  assert.equal(result.frames.office.pin.board, "desk");
+  assert.equal(result.frames.bedroom.gap, 5);
+  assert.deepEqual(result.frames.bedroom.schedule, []);
+});
+
+test("an old document with no boards reads as no boards and the default gap", () => {
+  const result = parseFrameControl({ settings: {}, frames: { office: { pin: null } } });
+  assert.deepEqual(result.boards, []);
+  assert.equal(result.boardsAvailable, false);
+  const legacy = parseFrameControl({ settings: {}, pin: null });
+  assert.deepEqual(legacy.boards, []);
+  assert.equal(parseFrameControl({ boards: [], frames: { a: {} } }).boardsAvailable, true);
+});
+
+test("the pin summary names a pinned board and keeps the other pins as they were", () => {
+  const board = { what: "board", piece: null, board: "desk", until: null, seq: 1, setAt: null };
+  assert.equal(pinSummary(board, 0), "Pinned: a board until you unpin");
+  assert.equal(pinSummary(board, 0, { desk: "Desk day" }), "Pinned: Desk day until you unpin");
+  assert.equal(pinSummary({ what: "art", piece: null, until: null, seq: 1, setAt: null }, 0), "Pinned: this picture until you unpin");
+});
+
+test("framePinBody still refuses a board (a board pin has its own body)", () => {
+  assert.equal(framePinBody("office", "board", "1h"), null);
+});
+
+test("repinBody puts a board pin back with its board id", () => {
+  const pin = { what: "board", piece: null, board: "desk", until: null, seq: 2, setAt: null };
+  assert.deepEqual(repinBody("office", pin, 0), { frame: "office", what: "board", board: "desk", duration: "forever" });
+  assert.equal(repinBody("office", { ...pin, board: null }, 0), null);
 });

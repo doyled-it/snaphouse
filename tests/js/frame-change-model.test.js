@@ -170,3 +170,45 @@ test("progress is a gentle fill over the 30 s push, from when the frame took the
   const show = startChange({ frameId: "nightstand", action: "show", seq: 7, targetId: "a.jpg", nowMs: T0 });
   assert.ok(progressOf(show, T0 + 10_000) > 0);
 });
+
+// ---- Show a board now ------------------------------------------------------- //
+
+import { advance as advanceBoard, startChange as startBoardChange, viewOf as viewBoard } from "../../roles/room_picker/files/site/frame-change-model.js";
+
+const BOARD_LOOKUP = () => null;
+
+test("show_board starts as Sending, carries the board's name, and never has a picture target", () => {
+  const c = startBoardChange({ frameId: "office", action: "show_board", seq: null, targetId: null, label: "Desk day", nowMs: 1000 });
+  assert.equal(c.phase, "sent");
+  assert.equal(c.label, "Desk day");
+  const v = viewBoard(c, { frameLabel: "Office", lookup: BOARD_LOOKUP, nowMs: 1000 });
+  assert.equal(v.text, "Sending to Office...");
+});
+
+test("show_board confirms by seq like every other change and reads Now showing the board", () => {
+  let c = startBoardChange({ frameId: "office", action: "show_board", seq: 7, targetId: null, label: "Desk day", nowMs: 0 });
+  c = advanceBoard(c, { pending: { seq: 7, state: "changing" } }, 5000);
+  assert.equal(c.phase, "changing");
+  assert.equal(viewBoard(c, { frameLabel: "Office", lookup: BOARD_LOOKUP, nowMs: 5000 }).text, "Changing to Desk day");
+  c = advanceBoard(c, { applied_seq: 7 }, 20000);
+  assert.equal(c.phase, "done");
+  assert.equal(viewBoard(c, { frameLabel: "Office", lookup: BOARD_LOOKUP, nowMs: 20000 }).text, "Now showing Desk day");
+});
+
+test("a frame that does not know boards never confirms: the 90 s path says so plainly", () => {
+  let c = startBoardChange({ frameId: "office", action: "show_board", seq: 7, targetId: null, label: "Desk day", nowMs: 0 });
+  c = advanceBoard(c, { applied_seq: 6 }, 89_000);
+  assert.equal(c.phase, "sent");
+  c = advanceBoard(c, { applied_seq: 6 }, 90_000);
+  assert.equal(c.phase, "timeout");
+  assert.equal(
+    viewBoard(c, { frameLabel: "Office", lookup: BOARD_LOOKUP, nowMs: 90_000 }).text,
+    "The frame did not confirm the board. It may be busy, offline, or not updated for boards yet.",
+  );
+});
+
+test("a picture change keeps its old timeout sentence", () => {
+  let c = startBoardChange({ frameId: "office", action: "next", seq: 1, targetId: null, nowMs: 0 });
+  c = advanceBoard(c, null, 90_000);
+  assert.equal(viewBoard(c, { frameLabel: "Office", lookup: BOARD_LOOKUP, nowMs: 90_000 }).text, "The frame did not confirm the change. It may be busy or offline.");
+});

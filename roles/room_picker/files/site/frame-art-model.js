@@ -126,7 +126,14 @@ export function nowView({ isArt, caption, current, rotateMinutes, updatedAt, now
 // A refused write: the hub's own sentence. A 404 on a folder switch means the
 // folder was removed since the page last read the library, so the page reads it
 // again. A 404 anywhere else (the settings write) means the frame is unknown.
+export const UNKNOWN_FRAME_SENTENCE = "That frame is not set up any more. Reload the page.";
+
 export function frameArtError(result, step) {
+  // The hub's "There is no frame with that id." is also a 404 on a folder switch. It is
+  // not a removed folder, so it gets its own sentence and does not re-read the library.
+  if (result.status === 404 && result.error === "There is no frame with that id.") {
+    return { message: UNKNOWN_FRAME_SENTENCE, reread: false };
+  }
   return { message: result.error, reread: result.status === 404 && Boolean(step) && step.path === "/api/art/folder/enable" };
 }
 
