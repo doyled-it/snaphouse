@@ -119,6 +119,12 @@ export function parseAlbum(text) {
   };
 }
 
+export function parseArtist(text) {
+  const doc = parseText(text);
+  if (!doc || !Array.isArray(doc.albums)) return null;
+  return { name: str(doc.name), albums: list(doc.albums, album) };
+}
+
 export function parsePlaylists(text) {
   const doc = parseText(text);
   if (!doc || !Array.isArray(doc.playlists)) return null;

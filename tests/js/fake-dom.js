@@ -104,6 +104,37 @@ export class FakeElement {
     return node;
   }
 
+  get firstChild() {
+    return this.children[0] || null;
+  }
+
+  get nextSibling() {
+    const kin = this.parentElement ? this.parentElement.children : [];
+    return kin[kin.indexOf(this) + 1] || null;
+  }
+
+  remove() {
+    const kin = this.parentElement ? this.parentElement.children : null;
+    if (kin && kin.includes(this)) kin.splice(kin.indexOf(this), 1);
+    this.parentElement = null;
+  }
+
+  insertBefore(node, ref) {
+    if (node instanceof FakeElement) node.remove();
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (node instanceof FakeElement) node.parentElement = this;
+    if (at < 0) this.children.push(node);
+    else this.children.splice(at, 0, node);
+    return node;
+  }
+
+  replaceWith(node) {
+    const parent = this.parentElement;
+    if (!parent) return;
+    parent.insertBefore(node, this);
+    this.remove();
+  }
+
   replaceChildren(...nodes) {
     this.children = [];
     this._text = "";

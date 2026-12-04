@@ -6,6 +6,7 @@ import {
   parseHome,
   parseSearch,
   parseAlbum,
+  parseArtist,
   parsePlaylists,
   parseMusicState,
   macSource,
@@ -165,4 +166,12 @@ test("searchDebounceMs and musicVisible", () => {
   assert.equal(musicVisible({ indexed: false }), false);
   assert.equal(musicVisible(null), false);
   assert.equal(musicVisible({}), false);
+});
+
+test("parseArtist reads the name and albums, and drops bad rows", () => {
+  const out = parseArtist(JSON.stringify({ name: "Test Artist", albums: [{ id: "0123456789ABCDEF", title: "One" }, { id: "bad" }] }));
+  assert.equal(out.name, "Test Artist");
+  assert.deepEqual(out.albums.map((a) => a.id), ["0123456789ABCDEF"]);
+  assert.equal(parseArtist("[]"), null);
+  assert.equal(parseArtist("nope"), null);
 });

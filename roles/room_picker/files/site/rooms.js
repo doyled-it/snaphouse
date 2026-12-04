@@ -109,8 +109,9 @@ import {
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
 import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
-import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, musicView, resolveScreen, visibleTabs } from "./nav-model.js";
 import { createLitterCard } from "./litter-card.js";
+import { createMusicCard } from "./music-card.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
 import { createCalendarsCard } from "./calendars-card.js";
@@ -239,6 +240,8 @@ const GARAGE_IDLE_EVERY = garagePollMs(false) / GARAGE_MS;
 // once a minute from the other tabs (litter-model.js pollMs).
 const LITTER_MS = 15000;
 const LITTER_IDLE_EVERY = litterPollMs(false) / LITTER_MS;
+// Whether the library section of Listen shows: /api/music/status, once a minute.
+const MUSIC_STATUS_MS = 60000;
 
 // Shown on the connection line when a status reply will not parse. The page
 // keeps its last good render and says so quietly rather than breaking.
@@ -456,6 +459,10 @@ const state = {
   // read has finished, which the Litter tab's visibility waits on.
   litter: null,
   litterProbed: false,
+  // Whether the Mac library section is known to show, and whether the first read has
+  // finished (a #listen/album/<id> link is kept until it has).
+  musicVisible: false,
+  musicProbed: false,
   // The last classified machines (health-model.js), for the panel's House health.
   health: { troubled: [], notSetUp: [], rows: [] },
   config: { rooms: [] },
@@ -584,6 +591,9 @@ async function start() {
   wireClimate();
   wireGarage();
   litterCard.wire();
+  if (musicCard) {
+    musicCard.wire();
+  }
   boardsCard.wire();
   boardEditor.wire();
   calendarsCard.wire();
@@ -596,6 +606,9 @@ async function start() {
   refreshClimate();
   refreshGarage();
   refreshLitter();
+  if (musicCard) {
+    musicCard.refreshStatus();
+  }
   // Read the frame-control document first (it sets the legacy flag and the frame
   // list), then fetch the mirror and history with the right per-frame URLs. The
   // control load kicks its own frame/art refresh when the context first resolves,
@@ -629,6 +642,9 @@ async function start() {
   timers.add(climateTick, CLIMATE_MS);
   timers.add(garageTick, GARAGE_MS);
   timers.add(litterTick, LITTER_MS);
+  if (musicCard) {
+    timers.add(() => musicCard.refreshStatus(), MUSIC_STATUS_MS);
+  }
   timers.add(refreshCalendars, FEED_POLL_MS);
   timers.start();
 
@@ -655,6 +671,9 @@ async function start() {
       requestStatus();
     }
     refreshHealth();
+    if (musicCard) {
+      musicCard.refreshStatus();
+    }
     refreshFrame();
     refreshFrameControl();
     refreshArt();
@@ -712,6 +731,7 @@ function navVisible() {
     climate: climateTabVisible(state.climate, state.climateProbed),
     garage: garageTabVisible(state.garage, state.garageProbed),
     litter: litterTabVisible(state.litter, state.litterProbed),
+    music: !state.musicProbed || state.musicVisible,
   };
 }
 
@@ -864,6 +884,19 @@ function applyHash() {
   syncFrameView();
   syncGalleryFolder();
   syncViewer();
+  syncMusicView();
+}
+
+// Listen has music pages (#listen/album|playlist|artist/<id>). While one is open the rest
+// of Listen gives way to it; leaving it by the Back link returns to the same scroll.
+function syncMusicView() {
+  if (PANEL_MODE || !musicCard) {
+    return;
+  }
+  const onListen = state.screen === "listen";
+  const view = onListen ? musicView(window.location.hash) : { kind: "home", id: null };
+  els.screens.listen.dataset.view = view.kind !== "home" && musicCard.visible() ? "music" : "main";
+  musicCard.show(view, { restoreScroll: onListen });
 }
 
 // Leaving the board editor with unsaved changes: every way out is a hash change (the Boards
@@ -5597,6 +5630,59 @@ function litterClock(ms) {
 }
 
 let litterTicks = 0;
+
+// --------------------------------------------------------------------------- //
+// Music: the library of the Mac, under the rooms on Listen. The rules are in
+// music-model.js and the drawing and flows in music-card.js; this part supplies the
+// transport and the hooks. Phone and desktop only: the wall panel never builds it.
+// --------------------------------------------------------------------------- //
+
+async function musicGet(path) {
+  try {
+    const response = await fetch(path, { cache: "no-store" });
+    return { status: response.status, text: await response.text() };
+  } catch (_) {
+    return { status: 0, text: "" };
+  }
+}
+
+async function musicPost(path, body) {
+  try {
+    const { url, init } = apiRequest(path, body);
+    const response = await fetch(url, init);
+    return { status: response.status, text: await response.text() };
+  } catch (_) {
+    return { status: 0, text: "" };
+  }
+}
+
+const musicCard = PANEL_MODE
+  ? null
+  : createMusicCard({
+      doc: document,
+      get: musicGet,
+      post: musicPost,
+      host: {
+        // The guarded path (confirm before taking over a phone) replaces these two.
+        play: (body) => musicPost("/api/music/command", body),
+        playNext: (body) => musicPost("/api/music/command", body),
+        navigate: (hash) => {
+          window.location.hash = hash;
+        },
+        scrollY: () => window.scrollY,
+        scrollTo: (top) => window.scrollTo({ top, behavior: "auto" }),
+        visibilityChanged: (shown) => {
+          const changed = state.musicVisible !== shown || !state.musicProbed;
+          state.musicVisible = shown;
+          state.musicProbed = true;
+          if (changed) {
+            applyHash();
+          }
+        },
+      },
+      timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
+      now: () => Date.now(),
+    });
 
 async function refreshLitter() {
   let doc = null;

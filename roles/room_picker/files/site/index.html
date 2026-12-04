@@ -73,11 +73,74 @@
           <ul id="rooms" class="rooms"></ul>
         </section>
 
+        <!-- Play from the Mac: search, Recent and favorites, Playlists. Hidden until the
+             house knows the library; phone and desktop only. -->
+        <section id="music-section" class="section panel music" aria-labelledby="music-h" hidden>
+          <h2 id="music-h" class="section-h music-h"><span>Play from the Mac</span><span class="music-tag">Apple Music</span></h2>
+          <p id="music-note" class="music-note" role="status" hidden></p>
+          <label class="music-search">
+            <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5" /></svg>
+            <input id="music-search" class="music-search-input" type="search" placeholder="Search albums, artists, playlists" aria-label="Search the library" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" />
+          </label>
+          <div id="music-browse" class="music-browse">
+            <div id="music-recent-block" hidden>
+              <h3 class="m-sub-h">Recent and favorites</h3>
+              <div id="music-recent" class="m-car"></div>
+            </div>
+            <div id="music-playlists-block" hidden>
+              <h3 class="m-sub-h">Playlists</h3>
+              <div id="music-playlists" class="m-list"></div>
+            </div>
+          </div>
+          <p id="music-empty" class="empty" hidden>Nothing here yet.</p>
+          <div id="music-results" class="music-results" hidden>
+            <h3 id="music-albums-h" class="m-sub-h" hidden>Albums</h3>
+            <div id="music-albums" class="m-list"></div>
+            <h3 id="music-artists-h" class="m-sub-h" hidden>Artists</h3>
+            <div id="music-artists" class="m-list"></div>
+            <h3 id="music-pl-results-h" class="m-sub-h" hidden>Playlists</h3>
+            <div id="music-pl-results" class="m-list"></div>
+            <p id="music-nomatch" class="empty" hidden>No matches.</p>
+          </div>
+        </section>
+
         <!-- The play history; a tap opens the "Open in" sheet. -->
         <section id="play-history-section" class="section panel" aria-labelledby="ph-h" hidden>
           <h2 id="ph-h" class="section-h">Play history</h2>
           <ul id="np-history-list" class="rows"></ul>
           <p class="ph-empty empty">Nothing played yet.</p>
+        </section>
+
+        <!-- One album, playlist or artist, at #listen/album|playlist|artist/<id>. While it is
+             open the rest of Listen gives way to it. -->
+        <section id="music-detail" class="section panel music-detail" aria-label="Music" hidden>
+          <a id="md-back" class="m-back" href="#listen">
+            <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>Listen
+          </a>
+          <p id="md-missing" class="empty" role="status" hidden></p>
+          <div id="md-head" class="m-head">
+            <img id="md-cover" class="m-cv m-head-cv" alt="" hidden />
+            <div id="md-cover-ph" class="m-cv m-cv-ph m-head-cv" aria-hidden="true"></div>
+            <div class="m-head-text">
+              <h2 id="md-title" class="m-head-title"></h2>
+              <p id="md-sub" class="m-head-sub"></p>
+            </div>
+          </div>
+          <div id="md-actions" class="m-actions">
+            <button id="md-play" class="btn m-act" type="button">
+              <svg class="g-icon m-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>Play
+            </button>
+            <button id="md-shuffle" class="btn btn-ghost m-act" type="button">
+              <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c5 0 5 10 10 10H20M3 17h3.5c1.6 0 2.8-.7 3.7-1.8M13.8 8.8C14.7 7.7 15.6 7 17 7h3M17.5 4.5L20 7l-2.5 2.5M17.5 14.5L20 17l-2.5 2.5" /></svg>Shuffle
+            </button>
+            <button id="md-next" class="btn btn-ghost m-act m-act-fixed" type="button">
+              <svg class="g-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 11h7M4 16h5M14.5 14v7l5.5-3.5z" /></svg>Play next
+            </button>
+          </div>
+          <p id="md-error" class="m-error" role="alert" hidden></p>
+          <p id="md-hint" class="hint">Tap a song to start from there.</p>
+          <div id="md-tracks" class="m-tracks"></div>
+          <div id="md-albums" class="m-list" hidden></div>
         </section>
       </section>
 

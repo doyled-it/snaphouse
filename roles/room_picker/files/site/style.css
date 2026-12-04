@@ -3633,3 +3633,344 @@ button.bp-tile { cursor: pointer; }
 /* The page's ghost button is a filled pill in some contexts; boards want an outline. */
 .bd-btn.btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); box-shadow: none; }
 .bd-btn.btn-ghost.bd-danger { color: var(--red-text); }
+
+/* --- Music on Listen: search, Recent and favorites, Playlists, album pages ---- */
+
+html[data-panel] #music-section,
+html[data-panel] #music-detail {
+  display: none !important;
+}
+
+/* An open music page takes over Listen; Back returns to the rooms. */
+#screen-listen[data-view="music"] > :not(#music-detail) {
+  display: none !important;
+}
+
+.music-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.music-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.music-note {
+  margin: 0 0 12px;
+  color: var(--yellow);
+  font-size: 0.9rem;
+}
+
+.music-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+
+.music-search:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.music-search .g-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.music-search-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.music-search-input::placeholder {
+  color: var(--ink-2);
+}
+
+.m-sub-h {
+  margin: 18px 0 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}
+
+/* Covers: the real picture, or the page's own placeholder. */
+.m-cv {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--fill);
+}
+
+.m-cv-ph {
+  position: relative;
+}
+
+.m-cv-ph::before {
+  content: "\266A";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  font-size: 1.4rem;
+}
+
+.m-car {
+  display: flex;
+  gap: 12px;
+  margin: 0 -16px;
+  padding: 0 16px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+.m-car::-webkit-scrollbar {
+  display: none;
+}
+
+.m-card {
+  flex: none;
+  width: 108px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.m-card-cv {
+  width: 108px;
+  height: 108px;
+}
+
+.m-t,
+.m-s {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-t {
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.m-s {
+  color: var(--ink-2);
+  font-size: 0.85rem;
+}
+
+.m-card .m-t {
+  margin-top: 7px;
+  font-size: 0.88rem;
+  width: 100%;
+}
+
+.m-card .m-s {
+  width: 100%;
+  font-size: 0.78rem;
+}
+
+.m-list {
+  display: grid;
+}
+
+.m-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 60px;
+  padding: 6px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.m-list > .m-row:first-child {
+  border-top: none;
+}
+
+.m-row-cv {
+  width: 48px;
+  height: 48px;
+  border-radius: 9px;
+}
+
+.m-row-text {
+  display: grid;
+  min-width: 0;
+}
+
+.m-row .g-icon {
+  color: var(--ink-2);
+}
+
+.m-card:focus-visible,
+.m-row:focus-visible,
+.m-track:focus-visible,
+.m-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+/* An album, playlist or artist page. */
+.m-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  margin-left: -6px;
+  padding: 0 10px 0 4px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.m-back .g-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.m-head {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 16px;
+  align-items: end;
+  margin: 6px 0 16px;
+}
+
+.m-head-cv {
+  width: 132px;
+  height: 132px;
+  border-radius: 14px;
+  box-shadow: 0 14px 30px oklch(0 0 0 / 0.4);
+}
+
+.m-head-title {
+  margin: 0;
+  font-size: 1.45rem;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.m-head-sub {
+  margin: 4px 0 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.m-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.m-act {
+  flex: 1;
+  min-height: 46px;
+}
+
+.m-act-fixed {
+  flex: none;
+  padding: 0 14px;
+}
+
+.m-act .g-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.m-fill {
+  fill: currentColor;
+}
+
+.m-error {
+  margin: 10px 0 0;
+  color: var(--red-text);
+}
+
+.m-tracks {
+  display: grid;
+  margin-top: 6px;
+}
+
+.m-track {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 54px;
+  padding: 2px 8px;
+  margin: 0 -8px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.m-track:active,
+.m-row:active,
+.m-card:active {
+  opacity: 0.7;
+}
+
+.m-track-text {
+  display: grid;
+  min-width: 0;
+}
+
+.m-n,
+.m-d {
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-n {
+  text-align: center;
+}
+
+@media (hover: hover) {
+  .m-track:hover,
+  .m-row:hover {
+    background: var(--fill);
+  }
+}

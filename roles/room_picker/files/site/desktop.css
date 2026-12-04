@@ -176,6 +176,20 @@
     html:not([data-panel]) #screen-listen > #play-history-section {
       max-height: none;
     }
+
+    html:not([data-panel]):has(#screen-listen:not([hidden])):has(#music-section:not([hidden])) body {
+      height: auto;
+      display: block;
+      overflow: visible;
+    }
+
+    html:not([data-panel]):has(#screen-listen:not([hidden])):has(#music-section:not([hidden])) body > main {
+      display: block;
+    }
+
+    html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) {
+      grid-template-rows: auto auto minmax(460px, auto) auto;
+    }
   }
 
   html:not([data-panel]) #screen-listen > * {
@@ -712,5 +726,46 @@
   /* Gallery: the grid fills the width with larger tiles. */
   html:not([data-panel]) #library .grid {
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  }
+
+  /* Music on Listen: the left column, under the mixer. With it showing, the page scrolls
+     (the mixer keeps its height) instead of fitting one viewport. */
+  html:not([data-panel]) #music-section {
+    grid-column: 1;
+    grid-row: 4;
+    margin-top: 20px;
+    padding: 20px 24px;
+  }
+
+  html:not([data-panel]) #music-detail {
+    grid-column: 1 / -1;
+    grid-row: 2 / span 3;
+    margin-top: 0;
+    padding: 24px 28px;
+    max-width: 760px;
+  }
+
+  html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) {
+    grid-template-rows: auto auto minmax(460px, auto) auto;
+  }
+
+  html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) > #play-history-section {
+    grid-row: 2 / span 2;
+    align-self: start;
+    max-height: 700px;
+  }
+
+  html:not([data-panel]) .m-car {
+    margin: 0;
+    padding: 0 0 4px;
+  }
+
+  html:not([data-panel]) .m-card,
+  html:not([data-panel]) .m-card-cv {
+    width: 132px;
+  }
+
+  html:not([data-panel]) .m-card-cv {
+    height: 132px;
   }
 }
