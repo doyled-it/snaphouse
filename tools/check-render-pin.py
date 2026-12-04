@@ -6,7 +6,7 @@ Usage: python3 tools/check-render-pin.py [--lock uv.lock]
 Reads the pinned nightstand commit from uv.lock, then fetches nightstand at that
 commit and at main (`git clone --filter=blob:none` into temp dirs) and computes
 each one's render revision by importing `nightstand.preview.render_revision` in an
-isolated `python3 -I` subprocess with PYTHONPATH set to the clone's src. The
+isolated `python -I` subprocess that puts the clone's src on sys.path. The
 revision hashes the files that decide how a board looks, so a difference means
 the preview would draw differently from the frame.
 
@@ -19,7 +19,6 @@ with `uv run --with pillow python tools/check-render-pin.py`.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
@@ -28,6 +27,8 @@ from pathlib import Path
 
 REPO_URL = "https://github.com/doyled-it/nightstand"
 PROBE = (
+    "import sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
     "from nightstand.preview import render_revision\n"
     "print(render_revision())\n"
 )
@@ -75,13 +76,12 @@ def fetch_revision(ref: str, runner=subprocess.run, workdir: Path | None = None)
                 done = runner(cmd, capture_output=True, text=True, timeout=300)
                 if done.returncode != 0:
                     raise FetchError(f"git failed for {ref}")
-            env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(clone / "src")}
+            # -I ignores PYTHONPATH, so the probe takes the clone's src as an argument.
             done = runner(
-                ["python3", "-I", "-c", PROBE],
+                [sys.executable, "-I", "-c", PROBE, str(clone / "src")],
                 capture_output=True,
                 text=True,
                 timeout=120,
-                env=env,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise FetchError(f"could not run for {ref}: {type(exc).__name__}") from exc

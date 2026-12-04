@@ -112,8 +112,8 @@ def test_default_fetcher_builds_clone_and_revision_commands(tool, tmp_path):
     clone = ran[0][0]
     assert clone[:2] == ["git", "clone"] and "--filter=blob:none" in clone
     probe = ran[-1][0]
-    assert probe[:2] == ["python3", "-I"]
-    assert ran[-1][1]["env"]["PYTHONPATH"].endswith("src")
+    assert probe[1] == "-I"
+    assert probe[-1].endswith("src")
 
 
 def test_workflow_is_weekly_and_manual_only():
