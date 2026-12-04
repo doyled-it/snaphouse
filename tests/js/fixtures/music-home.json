@@ -1,0 +1,12 @@
+{
+  "recent_played": [
+    {"id": "A1B2C3D4E5F60718", "title": "Paper Lanterns", "artist": "The Quiet Orchard", "year": 2019, "cover": "/music-covers/0123456789abcdef0123456789abcdef01234567.jpg", "added": "2024-03-02T10:00:00Z", "played": "2026-12-03T20:15:00Z"},
+    {"id": "0000000000000002", "title": "Salt and Signal", "artist": "Marlow Tide", "year": null, "cover": null, "added": null, "played": null}
+  ],
+  "recent_added": [
+    {"id": "0000000000000003", "title": "Northbound Radio", "artist": "Field Kit", "year": 2026, "cover": null, "added": "2026-12-01T09:00:00Z", "played": null}
+  ],
+  "pinned": [
+    {"id": "FFFFFFFFFFFFFFF1", "name": "Sunday Kitchen", "track_count": 42, "cover": null, "pinned": true}
+  ]
+}
