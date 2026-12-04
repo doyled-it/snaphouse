@@ -66,8 +66,12 @@ routines use to start music on their own.
   library index is personal data.
 - Routines: no machine-callable interface for `wake-up` and `arrive-leave` in this item. Keep the command
   path reusable; the wake-up design defines its contract.
-- Spike gate: if the spike shows the hidden queue cannot work on this Mac, stop and bring it back to the
-  owner with what failed before cutting it.
+- Spike gate: if the spike shows the helper cannot tell when an album or playlist ends (so it cannot start
+  the next queued item), stop and bring it back to the owner with what failed before cutting Play next.
+- Spike gate: Music has no album object, so playing an album as a unit may need a playlist. If the spike
+  shows an album cannot be started and kept in album order without adding a playlist to the library, stop
+  and bring the choice back to the owner (a single helper-owned playlist, or one track at a time with a gap
+  between tracks) before building it.
 
 ## Approaches considered
 
@@ -85,7 +89,12 @@ routines use to start music on their own.
 ## How it works
 
 **Mac helper** (new, in snaphouse `tools/`, installed like `tools/mac-feed`: a launchd agent in the
-owner's login session, private config, install and uninstall scripts, stdlib or uv-managed Python).
+owner's login session, private config, install and uninstall scripts). Identity (owner, 2026-12-04): the
+launchd program is a small signed Swift binary with its own bundle id, because macOS grants the Media
+Library and Automation permissions to the process that holds an `NSAppleMusicUsageDescription`, and a
+process launched under Orca or a bare `python3` is refused. The binary does only what needs that identity
+(read the library, run Music scripts) and spawns the stdlib Python helper as its child, which holds the
+rest (hub protocol, queue, diffing) and talks to it over a pipe, so the logic stays testable in CI.)
 
 - Library index: read with Apple's read-only iTunesLibrary framework (fast), not AppleScript (slow on
   large libraries). Albums, artists, playlists (user playlists only, no smart system lists unless
@@ -94,9 +103,10 @@ owner's login session, private config, install and uninstall scripts, stdlib or 
 - Control: AppleScript/JXA against Music: play an album or playlist (from the top, shuffled, or from a
   track), pause, play, next, previous, shuffle, repeat, and set the AirPlay output to the hub's "House"
   receiver only.
-- Play next: Music's own Up Next is not scriptable. The helper manages a hidden playlist ("House
-  queue") holding the current item's remaining tracks followed by queued items, and plays from it. The
-  card's "Up next" line comes from the helper's queue.
+- Play next: Music's own Up Next is not scriptable, and the helper adds no playlist to the owner's
+  library (owner decision, 2026-12-04). The helper keeps the queue itself, in memory and on the Mac's
+  disk, and starts the next queued album or playlist when the current one ends. A short gap between items
+  is accepted. The card's "Up next" line comes from the helper's queue.
 - State: report now playing (track, album, artist, position, shuffle, repeat, up next) to the hub on
   change. The track title and cover also arrive through the hub's existing AirPlay metadata path; the
   card should not show two disagreeing sources.
@@ -142,4 +152,5 @@ the mockup's panel frame.
 
 A spike on the Mac before the plan is final: confirm iTunesLibrary reads the library (including added
 Apple Music albums), that AppleScript can start an album from a track, set shuffle and repeat, select
-only the "House" AirPlay device, and drive a hidden queue playlist. Results go into the plan.
+only the "House" AirPlay device, and detect the end of an album or playlist so the helper can start the next queued item. Results go into
+the plan.
