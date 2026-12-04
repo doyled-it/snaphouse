@@ -37,6 +37,8 @@ the last-good commit if the apply or verify fails.
   `coverartarchive.org` and the `archive.org` hosts it and Open Library covers
   redirect to, `openlibrary.org`, `covers.openlibrary.org`; the hub also reaches
   `geocoding-api.open-meteo.com` to resolve a typed weather city to coordinates;
+  the hub's board preview service also fetches a forecast from `api.open-meteo.com` (GET, keyless, at most one
+  fetch per 15 minutes, only while a draft with a weather slot is previewed, city-centre coordinates only);
   the hub's homebody Matter controller (python-matter-server) also fetches the
   Matter PAA root certificates from the CSA Distributed Compliance Ledger
   (`on.dcl.csa-iot.org`) and GitHub (`api.github.com` and
@@ -1363,6 +1365,51 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
   served by path (it sits under the web root) even on a host without room_picker.
 - **Verify.** `board_data.sh` checks the unit is active and the file is fresh. It reads the file and does
   not curl it, because a request from the hub itself reads as the tunnel and gets 403 by design.
+
+## Board preview
+
+The hub draws an unsaved board draft the way the frame would, from live data, for the Boards editor (design:
+`docs/superpowers/specs/2026-12-04-board-real-preview-design.md`, contract in `docs/cross-repo-features.md`,
+"Board preview"). `snaphouse-board-preview` (`lib/snaphouse/boardpreview.py`, role `hub_boards`, hub only) is a
+stdlib loopback HTTP service on `board_preview_port` (8786, `vars/all.yml`, shared by the unit and nginx) behind
+`location = /api/board-preview`. It must not import `snaphouse.boards`, so the secrets module is never linked into
+it. The drawing is nightstand's `render_preview`, installed from a git sha in the `hub` extra of `pyproject.toml`.
+
+- **Account and rights.** Its own `boardpreview` user and group, not in the `boards` group. It reads two world
+  readable files (`board-data.json` and `frame-control.json`) and the venv under `/opt/snaphouse`, and writes
+  nothing: the unit has no `ReadWritePaths`, `ProtectSystem=strict`, `UMask=0077`, no capabilities, `MemoryMax=256M`
+  and `CPUQuota=50%`. It never reads the private boards state (calendar links, printer or feed secrets).
+- **Origin and guard.** `X-Snaphouse-Origin` must be exactly `home` (nginx sets it from homebody's
+  `$snaphouse_origin` map and always overwrites it; a missing header means the tunnel and gets 403) and
+  `X-Snaphouse: 1` is required. Both are checked before the body is read. A host with `hub_boards` must already have
+  `homebody_bootstrap`, as for the boards service.
+- **Limits.** Body 4 KB with a required `Content-Length` and a 5 s read deadline, at most 8 slots, JSON depth at most
+  5, repeated keys refused. One render at a time (a second waits at most 2 s, then 503). One global bucket of 6
+  renders per second with a burst of 12, then 429. An image cache of 32 keyed by the canonical draft, the
+  `board-data.json` version, the 15 minute clock bucket (with its UTC offset) and the forecast version, so a data
+  change or a bucket roll never serves an old picture and two drafts never mix. Tests: `test_boardpreview.py`.
+- **Forecast.** Fetched only when the draft has a weather slot, from exactly `api.open-meteo.com` (https, no redirects,
+  5 s deadline, 64 KB cap), held 15 minutes in memory (60 s after a failure), one fetch at a time, so at most one
+  fetch per 15 minutes. The coordinates and time zone come only from the published `weather_location` (a city
+  centre the owner chose), never from the draft. The fetch is a keyless GET and sends only those coordinates and a
+  User-Agent naming the public repo.
+- **No logging of values.** Log lines carry counts, status codes, cache hit or miss, byte counts and timings. Never a
+  board name, option, event title, value, forecast or coordinate; an error reply is a fixed sentence or a boardspec
+  sentence and never echoes the input; a 500 logs the exception class name only.
+- **Pin and drift.** The nightstand sha in `pyproject.toml` and `uv.lock` is the renderer. The byte-copied contract
+  fixture `tests/python/fixtures/board-preview/` (nightstand's `tests/fixtures/preview-contract/`) is checked by
+  `test_board_preview_contract.py` (at most 3 percent of pixels differ). A nightstand PR that changes a golden is
+  followed by a pin bump PR here: edit the sha, `uv lock --upgrade-package nightstand`, re-copy the fixture.
+  `tools/check-render-pin.py` (stdlib; run with `uv run --with pillow python tools/check-render-pin.py`) compares
+  the pinned commit's `render_revision()` with nightstand main and exits 1 when the pin is behind.
+- **Verify.** `board_preview.sh` checks the unit is active and runs the service's own `--selftest` (a time-only
+  draft rendered with the installed code; no network, nothing written). It does not curl the route, because a request
+  from the hub itself reads as the tunnel and gets 403 by design. A host that does not apply `hub_boards` has no
+  check.
+- **Files.** `lib/snaphouse/boardpreview.py`, `roles/hub_boards/templates/snaphouse-board-preview.service.j2`, the
+  `/api/board-preview` block in `roles/hub_boards/templates/boards.conf.j2`, `roles/hub_boards/files/verify.d/board_preview.sh`.
+  Tests: `test_boardpreview.py`, `test_board_preview_role.py`, `test_board_preview_contract.py`,
+  `test_check_render_pin.py`.
 
 ## Boards feed
 

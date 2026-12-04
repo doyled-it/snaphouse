@@ -860,6 +860,83 @@ owned by the service user) and are never logged, returned, put in an error or co
 `board-data.json`. Event titles appear only in `board-data.json` and are never logged. Outbound: HTTPS to
 the two calendar hosts only, up to 3 redirects, each only to those hosts, no cookies, 2 MB cap.
 
+**Board preview.** snaphouse produces, the page consumes; nightstand supplies the drawing code (design:
+`docs/superpowers/specs/2026-12-04-board-real-preview-design.md`). The hub's `snaphouse-board-preview` service
+(`hub_boards` role, hub only) draws an unsaved board draft the way the frame would, from the live
+`board-data.json`, and answers a PNG. The drawing is nightstand's own `nightstand.preview.render_preview`,
+installed from the pinned git commit in the hub extra of `pyproject.toml`; the hub never copies its drawing code.
+
+- **Route.** `POST /api/board-preview` (nginx `location = /api/board-preview`, `client_max_body_size 4k`, 10 s
+  proxy read timeout, to the loopback service on `board_preview_port`, 8786). Any other path is 404, any other
+  method 405 with `Allow: POST`.
+- **Request headers.** `X-Snaphouse-Origin` (set by nginx from the origin map, always overwritten) must be exactly
+  `home`; `X-Snaphouse: 1` is the guard; `Content-Length` is required.
+- **Request body.** `{"layout": "<layout key>", "slots": [null | {"block": "<block key>", "options": {...}}, ...]}`,
+  exactly the draft shape of a board save without a name, validated by `boardspec.validate_draft` (the slot count
+  must match the layout, a block must fit its slot, options follow the same validators as a save). Nothing is
+  stored.
+- **Reply.** 200 `image/png` (800x480, a small palette PNG) with `Cache-Control: no-store` and an
+  `X-Board-Preview` header holding compact ASCII JSON `{"renderer": "<renderer id>", "at": "<ISO 8601 time with
+  offset the picture is for>", "slots": ["live" | "stale" | "none", ...]}`, one state per slot in layout order. A
+  slot is `none` when its data is missing or its source gave nothing (a weather slot with no usable forecast or
+  no published location is `none`), `stale` when its block is older than its `stale_after_s`, else `live`. Every
+  error is `{"error": "<sentence>"}` with `Cache-Control: no-store`, and the sentence is fixed text or the
+  boardspec sentence, never an echo of the input.
+- **Status codes.**
+
+| Status | Meaning |
+|---|---|
+| 200 | the picture, with `X-Board-Preview` |
+| 400 | not a valid draft: bad JSON, a repeated key, NaN or Infinity, nesting deeper than 5 levels ("That is not a valid board."); or a draft rule, with its boardspec sentence (more than 8 slots reads "A board has at most 8 slots.") |
+| 403 | origin is not `home` ("Live preview only works on the home Wi-Fi."; a missing header counts as the tunnel), or the `X-Snaphouse: 1` guard is missing ("That request is not allowed.") |
+| 404, 405 | other path; a method other than POST |
+| 408 | the body did not arrive within 5 s ("The request took too long.") |
+| 411 | no `Content-Length` ("A Content-Length is required.") |
+| 413 | body over 4 KB ("That request is too large.") |
+| 429 | over the global rate ("Too many previews. Try again in a moment.") |
+| 500 | the drawing failed ("The preview could not be drawn.") |
+| 503 | another render is running and did not finish within 2 s ("Busy. Try again in a moment.") |
+
+- **Limits.**
+
+| Limit | Value |
+|---|---|
+| Body | 4 KB, `Content-Length` required, all of it within 5 s |
+| Slots | at most 8 |
+| JSON depth | at most 5 levels (under 6) |
+| Keys | a repeated key is refused |
+| Renders | one at a time; a second waits at most 2 s, then 503 |
+| Rate | one global bucket: 6 per second, burst 12, then 429 |
+| Image cache | 32 pictures, keyed by the canonical draft, the `board-data.json` version (mtime, size, inode), the 15 minute clock bucket (with its UTC offset, so a DST change cannot collide) and the forecast version |
+| Forecast | `api.open-meteo.com` only, https, no redirects, 5 s deadline, 64 KB cap, held 15 minutes (60 s after a failure) |
+
+- **Weather.** Only a draft with a weather slot reads the published `weather_location` (from
+  `frame-control.json` settings) and fetches a forecast, using that city's coordinates and time zone and
+  nothing else. No weather slot means no forecast read and no network request. A missing or malformed location
+  gives a `none` weather slot, not an error.
+- **No data.** A missing, unreadable or non-object `board-data.json` still answers 200 with every data block in
+  its no-data look. A draft of empty slots or only a `time` block answers a plain board with 200.
+- **Origin rule.** Home origin only, checked before the body is read. The page never calls this route from the
+  wall panel, and from the tunnel it gets the 403 sentence and shows its sample preview instead.
+- **Logs.** Counts, status codes, cache hit or miss and timings only. Never a board name, option, event title,
+  value, forecast or coordinate.
+
+*Renderer pin and fixture.* `pyproject.toml` pins nightstand by git sha in the `hub` extra (and `uv.lock`
+records it). Nightstand's `tests/fixtures/preview-contract/` (a draft, the board data, a forecast, the
+time and zone, and the expected picture) is byte-copied here as `tests/python/fixtures/board-preview/`
+(`draft.json`, `board-data.json`, `forecast.json`, `meta.json`, `expected.png`).
+`tests/python/test_board_preview_contract.py` renders the draft through the hub's own service and compares it to
+`expected.png` with the same area test nightstand uses: at most 3 percent of pixels may differ. The fixture holds
+invented data only.
+
+*Pin rule.* A nightstand PR that changes any of those goldens (or the files that decide how a board looks) is
+followed by a snaphouse pin bump PR in the same sitting: edit the sha in `pyproject.toml`, run `uv lock
+--upgrade-package nightstand`, and re-copy the fixture directory byte for byte. `tools/check-render-pin.py`
+reports drift: it reads the pinned commit from `uv.lock`, fetches nightstand at that commit and at main, and
+compares `nightstand.preview.render_revision()` of each (exit 0 same revision, 1 the pin is behind on render
+files, 2 cannot tell). It is stdlib only and run with `uv run --with pillow python tools/check-render-pin.py`.
+Until the pin is bumped the hub draws what the pinned code draws, so a frame running newer code may differ.
+
 **snapserver API.** `http://house.local/jsonrpc` is proxied by nginx on the hub to
 snapserver's JSON-RPC (port 1780). Port 1780 itself stays reachable on the LAN for
 Snapweb. The nightstand frame no longer calls snapserver directly for playback data: since the
