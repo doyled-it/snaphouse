@@ -1,6 +1,6 @@
 # Board real preview: design
 
-Date: 2026-12-04. Status: draft for owner review. Epic `frame`, item `board-real-preview`.
+Date: 2026-12-04. Status: approved. Epic `frame`, item `board-real-preview`.
 Builds on `2026-11-30-frame-boards-design.md` (settled item "preview is a close HTML copy",
 which this replaces) and on the investigation in the frame-boards notes (`preview-plan.md`,
 approach 1, approved by the owner on 2026-12-04).
@@ -156,7 +156,11 @@ is 200: an empty house should still show the layout.
   and their blocks.
 - The wall panel does not load any of this (`rooms.js` skips the editor in panel mode already).
 
-## Decisions that need the owner (with recommendations)
+## Decisions (approved 2026-12-04)
+
+All five were approved as recommended on 2026-12-04. The owner approved decision 1, the new
+outbound access, directly; decisions 2 to 5 were accepted by level 1. The outbound host goes
+into the `AGENTS.md` outbound list in the same PR that adds the fetch.
 
 1. **New outbound access: the hub reaches `api.open-meteo.com`** (HTTPS GET, no key, one request
    per 15 minutes at most, only while a draft with a weather slot is being edited, carrying only
