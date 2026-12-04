@@ -218,3 +218,66 @@ def test_titles_never_logged(tmp_path, caplog):
         s.set_pinned([P1])
     text = caplog.text.lower()
     assert "canary" not in text
+
+
+def test_non_latin_and_unfoldable_letters_are_searchable(store):
+    jp = "日本語のアルバム"
+    cy = "Тестовая группа"
+    store.apply_full(full([
+        album(A1, jp, jp),
+        album(A2, "Album", cy),
+        album(A3, "Fjørd Song", "Bjørn Łódź Đana"),
+    ]))
+    assert [a["id"] for a in store.search(jp[:3])["albums"]] == [A1]
+    art = store.search(jp[:3])["artists"]
+    assert [a["name"] for a in art] == [jp]
+    assert store.artist(art[0]["id"])["name"] == jp
+    assert store.artist(store.search("груп")["artists"][0]["id"])["name"] == cy
+    assert normalize(jp) != ""
+    # letters NFKD cannot decompose stay letters, so exact spelling matches
+    assert [a["id"] for a in store.search("Fjørd")["albums"]] == [A3]
+    assert [a["id"] for a in store.search("Łódź")["albums"]] == [A3]
+    assert [a["id"] for a in store.search("Đana")["albums"]] == [A3]
+
+
+def _snapshot(s):
+    return (s.rev, json.dumps(s.home(), sort_keys=True), json.dumps(s.playlists(), sort_keys=True),
+            json.dumps(s.search("a"), sort_keys=True), sorted(s.cover_hashes()))
+
+
+def test_failing_delta_leaves_rev_and_content_unchanged(store, tmp_path):
+    store.apply_full(full([album(A1, "Alpha"), album(A2, "Beta")], [playlist(P1)]))
+    before = _snapshot(store)
+    on_disk = (tmp_path / "index.json").read_text()
+    with pytest.raises(ValueError):
+        store.apply_delta(delta(1, [album(A3, "Gamma")], removed_albums=[A1, []]))
+    assert _snapshot(store) == before
+    assert store.album(A1) is not None and store.album(A3) is None
+    assert (tmp_path / "index.json").read_text() == on_disk
+    # a following good delta still applies from the same rev
+    assert store.apply_delta(delta(1, removed_albums=[A1])) == 2
+
+
+def test_non_finite_seconds_are_zero(store):
+    tr = [{"id": "00000000000000F1", "n": 1, "title": "T", "artist": "X", "seconds": float("inf")},
+          {"id": "00000000000000F3", "n": 2, "title": "U", "artist": "X", "seconds": float("nan")}]
+    store.apply_full(full([album(A1, tracks=tr)]))
+    assert [t["seconds"] for t in store.album(A1)["tracks"]] == [0, 0]
+
+
+def test_failing_save_leaves_rev_and_content_unchanged(store, tmp_path, monkeypatch):
+    store.apply_full(full([album(A1, "Alpha")], [playlist(P1)]))
+    store.set_pinned([P1])
+    before = _snapshot(store)
+
+    def boom(self):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MusicStore, "_save_index", boom)
+    with pytest.raises(OSError):
+        store.apply_delta(delta(1, [album(A2, "Beta")], removed_playlists=[P1]))
+    with pytest.raises(OSError):
+        store.apply_full(full([album(A3, "Gamma")]))
+    assert _snapshot(store) == before
+    assert store.album(A2) is None and store.playlist(P1) is not None
+    assert [p["id"] for p in store.home()["pinned"]] == [P1]

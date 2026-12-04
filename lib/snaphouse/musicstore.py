@@ -10,6 +10,7 @@ nothing here logs a title, an artist or a playlist name.
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -23,7 +24,6 @@ HASH_RE = re.compile(r"^[0-9a-f]{40}$")
 HOME_LIMIT = 20
 SEARCH_LIMIT = 24
 PINNED_MAX = 12
-_NON_ALNUM = re.compile(r"[^0-9a-z]+")
 
 
 class Resync(Exception):
@@ -34,7 +34,7 @@ def normalize(text):
     """Casefold, strip accents, collapse non-alphanumerics to single spaces."""
     folded = unicodedata.normalize("NFKD", str(text or "").casefold())
     stripped = "".join(c for c in folded if not unicodedata.combining(c))
-    return _NON_ALNUM.sub(" ", stripped).strip()
+    return " ".join("".join(c if c.isalnum() else " " for c in stripped).split())
 
 
 def _artist_id(norm_name):
@@ -65,7 +65,8 @@ def _clean_tracks(raw):
         seconds = t.get("seconds")
         if not (isinstance(tid, str) and ID_RE.match(tid)) or n is None:
             continue
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) \
+                or not math.isfinite(seconds):
             seconds = 0
         tracks.append({"id": tid, "n": n, "title": _text(t.get("title")),
                        "artist": _text(t.get("artist")), "seconds": int(seconds)})
@@ -99,6 +100,18 @@ def _clean_playlist(raw):
     return {"id": pid, "name": _text(raw.get("name")),
             "track_count": count if count is not None and count >= 0 else len(tracks),
             "cover_hash": _hash_or_none(raw.get("cover_hash")), "tracks": tracks}
+
+
+def _items(value):
+    return value if isinstance(value, list) else []
+
+
+def _ids(value):
+    """Removed ids: a list of strings, else ValueError (checked before any change)."""
+    items = _items(value)
+    if not all(isinstance(i, str) for i in items):
+        raise ValueError("removed ids must be strings")
+    return set(items)
 
 
 def _cover_url(h):
@@ -205,34 +218,40 @@ class MusicStore:
 
     def apply_full(self, doc):
         with self._lock:
-            albums = {c["id"]: c for c in map(_clean_album, doc.get("albums") or []) if c}
-            playlists = {c["id"]: c for c in map(_clean_playlist, doc.get("playlists") or []) if c}
-            self._albums, self._playlists = albums, playlists
-            return self._commit()
+            albums = {c["id"]: c for c in map(_clean_album, _items(doc.get("albums"))) if c}
+            playlists = {c["id"]: c for c in map(_clean_playlist, _items(doc.get("playlists"))) if c}
+            return self._commit(albums, playlists)
 
     def apply_delta(self, doc):
         with self._lock:
             if doc.get("base_rev") != self._rev:
                 raise Resync("base_rev does not match")
-            for i in doc.get("removed_albums") or []:
-                self._albums.pop(i, None)
-            for i in doc.get("removed_playlists") or []:
-                self._playlists.pop(i, None)
-            for c in map(_clean_album, doc.get("albums") or []):
+            gone_albums = _ids(doc.get("removed_albums"))
+            gone_playlists = _ids(doc.get("removed_playlists"))
+            albums = {k: v for k, v in self._albums.items() if k not in gone_albums}
+            playlists = {k: v for k, v in self._playlists.items() if k not in gone_playlists}
+            for c in map(_clean_album, _items(doc.get("albums"))):
                 if c:
-                    self._albums[c["id"]] = c
-            for c in map(_clean_playlist, doc.get("playlists") or []):
+                    albums[c["id"]] = c
+            for c in map(_clean_playlist, _items(doc.get("playlists"))):
                 if c:
-                    self._playlists[c["id"]] = c
-            return self._commit()
+                    playlists[c["id"]] = c
+            return self._commit(albums, playlists)
 
-    def _commit(self):
-        before = list(self._pinned)
-        self._rebuild()
-        self._rev += 1
-        self._save_index()
-        if self._pinned != before:
-            self._save_pinned()
+    def _commit(self, albums, playlists):
+        """Install new state and save it; on any failure put the old state back."""
+        old = (self._albums, self._playlists, self._pinned, self._rev, self._norm, self._artists)
+        try:
+            self._albums, self._playlists = albums, playlists
+            self._rebuild()
+            self._rev = old[3] + 1
+            if self._pinned != old[2]:
+                self._save_pinned()
+            self._save_index()
+        except BaseException:
+            (self._albums, self._playlists, self._pinned, self._rev,
+             self._norm, self._artists) = old
+            raise
         log.info("music index applied rev=%d albums=%d playlists=%d",
                  self._rev, len(self._albums), len(self._playlists))
         return self._rev
