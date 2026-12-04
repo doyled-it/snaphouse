@@ -934,7 +934,7 @@ followed by a snaphouse pin bump PR in the same sitting: edit the sha in `pyproj
 --upgrade-package nightstand`, and re-copy the fixture directory byte for byte. `tools/check-render-pin.py`
 reports drift: it reads the pinned commit from `uv.lock`, fetches nightstand at that commit and at main, and
 compares `nightstand.preview.render_revision()` of each (exit 0 same revision, 1 the pin is behind on render
-files, 2 cannot tell). It is stdlib only and run with `uv run --with pillow python tools/check-render-pin.py`.
+files, 2 cannot tell). It is stdlib only and run with `uv run --no-project --with pillow --with httpx python3 tools/check-render-pin.py`.
 Until the pin is bumped the hub draws what the pinned code draws, so a frame running newer code may differ.
 
 **snapserver API.** `http://house.local/jsonrpc` is proxied by nginx on the hub to

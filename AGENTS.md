@@ -1400,7 +1400,7 @@ it. The drawing is nightstand's `render_preview`, installed from a git sha in th
   fixture `tests/python/fixtures/board-preview/` (nightstand's `tests/fixtures/preview-contract/`) is checked by
   `test_board_preview_contract.py` (at most 3 percent of pixels differ). A nightstand PR that changes a golden is
   followed by a pin bump PR here: edit the sha, `uv lock --upgrade-package nightstand`, re-copy the fixture.
-  `tools/check-render-pin.py` (stdlib; run with `uv run --with pillow python tools/check-render-pin.py`) compares
+  `tools/check-render-pin.py` (stdlib; run with `uv run --no-project --with pillow --with httpx python3 tools/check-render-pin.py`) compares
   the pinned commit's `render_revision()` with nightstand main and exits 1 when the pin is behind.
 - **Verify.** `board_preview.sh` checks the unit is active and runs the service's own `--selftest` (a time-only
   draft rendered with the installed code; no network, nothing written). It does not curl the route, because a request

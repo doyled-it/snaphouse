@@ -76,6 +76,8 @@ def test_hosts_with_the_role_also_have_the_origin_map_and_web():
     for name in with_role:
         assert "homebody_bootstrap" in hosts[name]["roles"], name
         assert "web" in hosts[name]["roles"], name
+        # The venv extra that installs nightstand is gated on hub_input (selfupdate).
+        assert "hub_input" in hosts[name]["roles"], name
 
 
 def test_role_creates_its_own_nologin_user_and_group():

@@ -13,7 +13,7 @@ the preview would draw differently from the frame.
 Exit codes: 0 same revision, 1 render files are behind, 2 cannot tell.
 
 Stdlib only. The imported nightstand module needs Pillow: CI runs this script
-with `uv run --with pillow python tools/check-render-pin.py`.
+with `uv run --no-project --with pillow --with httpx python3 tools/check-render-pin.py`.
 """
 
 from __future__ import annotations
