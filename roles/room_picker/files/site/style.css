@@ -3735,7 +3735,16 @@ html[data-panel] #music-detail {
   font-size: 1.4rem;
 }
 
+.music,
+.music-detail {
+  min-width: 0;
+}
+
 .m-car {
+  /* The row scrolls in its own box. `contain: inline-size` stops its nowrap content from
+     reporting a huge min-content width to the Listen grid, which has an auto column. */
+  contain: inline-size;
+  max-width: 100%;
   display: flex;
   gap: 12px;
   margin: 0 -16px;
@@ -3897,17 +3906,19 @@ html[data-panel] #music-detail {
 
 .m-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .m-act {
   flex: 1;
+  min-width: 0;
   min-height: 46px;
+  padding: 0 12px;
 }
 
 .m-act-fixed {
   flex: none;
-  padding: 0 14px;
 }
 
 .m-act .g-icon {

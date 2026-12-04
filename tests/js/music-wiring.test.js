@@ -161,3 +161,33 @@ test("the Play history card keeps its gap below the music section", () => {
   assert.ok(at > 0);
   assert.match(css.slice(at, css.indexOf("}", at)), /margin-top: 20px;/);
 });
+
+// Real cause of the phone overflow: the tile row is a nowrap flex row inside a block, and a
+// scroll container still reports its full content width as min-content to its parents. The
+// Listen screen is a grid with an auto column, so the row stretched the whole screen (now
+// playing, rooms, search) past a 390 px viewport. The row must not contribute its inline size.
+function rule(css, selector) {
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found = [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1].split(",").map((s) => s.trim()).includes(selector));
+  assert.ok(found, `${selector} has a rule`);
+  return found[2];
+}
+
+test("the tile row cannot widen the Listen screen: it scrolls in its own box", () => {
+  const car = rule(read("style.css"), ".m-car");
+  assert.match(car, /overflow-x:\s*auto/);
+  assert.match(car, /contain:\s*inline-size/);
+  assert.match(car, /max-width:\s*100%/);
+});
+
+test("the music section and page may shrink below their content", () => {
+  const css = read("style.css");
+  assert.match(rule(css, ".music"), /min-width:\s*0/);
+  assert.match(rule(css, ".music-detail"), /min-width:\s*0/);
+});
+
+test("the album buttons wrap or shrink instead of running off a 360 px phone", () => {
+  const css = read("style.css");
+  assert.match(rule(css, ".m-actions"), /flex-wrap:\s*wrap/);
+  assert.match(rule(css, ".m-act"), /min-width:\s*0/);
+});
