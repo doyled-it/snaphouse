@@ -1,0 +1,22 @@
+name: Render pin
+
+# Reports when nightstand main draws boards differently from the commit this repo
+# pins for the live board preview. Informational: not a required check, and it uses nothing private.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render-pin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Compare the pinned render revision with nightstand main
+        # nightstand.preview needs Pillow to import, so the tool runs under uv with it.
+        run: uv run --no-project --with pillow python3 tools/check-render-pin.py
