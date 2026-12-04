@@ -9,7 +9,7 @@ import path from "node:path";
 
 const SITE = fileURLToPath(new URL("../../roles/room_picker/files/site/", import.meta.url));
 const read = (f) => readFileSync(path.join(SITE, f), "utf8");
-const NEW = ["boards-model.js", "boards-flows.js", "boards-card.js", "boards-editor.js", "board-preview.js", "board-preview-model.js", "board-layouts.js", "calendars-model.js", "calendars-card.js"];
+const NEW = ["boards-model.js", "boards-flows.js", "boards-card.js", "boards-editor.js", "board-preview.js", "board-preview-model.js", "board-preview-live.js", "board-preview-live-model.js", "board-layouts.js", "calendars-model.js", "calendars-card.js"];
 
 test("every element id the Boards and Calendars cards look up exists once in index.html", () => {
   const html = read("index.html");

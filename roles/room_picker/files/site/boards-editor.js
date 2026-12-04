@@ -1,9 +1,14 @@
 // The board editor, a view of the Frame tab at #frame/<id>/boards/<board>. Name, layout,
 // one block per slot (only blocks that fit that slot), the options of the chosen slot, a
 // live preview, and Save, Delete and Show now. The rules are in boards-model.js, the flows
-// in boards-flows.js and the drawing of the preview in board-preview.js.
-import { LAYOUT_RECTS } from "./board-layouts.js";
+// in boards-flows.js and the drawing of the preview in board-preview.js. When the page gives
+// a `transport`, the preview is the picture the frame would draw (board-preview-live.js), with
+// an outline over the chosen slot; otherwise, or when that picture is not available, the
+// stand-in drawing shows with its own sentence.
+import { LAYOUT_RECTS, slotAt, slotOutline } from "./board-layouts.js";
 import { createBoardPreview } from "./board-preview.js";
+import { createLivePreview } from "./board-preview-live.js";
+import { draftKey } from "./board-preview-live-model.js";
 import { PRINTER_STATES, previewNote } from "./board-preview-model.js";
 import { createShowNowText, deleteBoard, editorHoldLine, editorSentLine, saveBoard } from "./boards-flows.js";
 import {
@@ -59,6 +64,9 @@ export function createBoardEditor(deps) {
     title: $("be-title"),
     status: doc.querySelector('[data-status="board"]'),
     preview: $("be-preview"),
+    live: $("be-live"),
+    liveImg: $("be-live-img"),
+    outline: $("be-outline"),
     pvNote: $("be-pv-note"),
     show: $("be-show"),
     showText: $("be-show-text"),
@@ -76,6 +84,10 @@ export function createBoardEditor(deps) {
   const preview = createBoardPreview(doc, q.preview, deps.window);
 
   let ed = null; // the board being edited
+  let live = null; // the live preview loader, made when a draft first needs it
+  let liveState = { phase: "idle" };
+  let standLabel = "";
+  let lastKey = null;
   const showText = createShowNowText();
   let statusTimer = null;
   let reportedDirty = false;
@@ -110,6 +122,66 @@ export function createBoardEditor(deps) {
     }
   }
 
+  // ---- live preview ----------------------------------------------------------- //
+
+  const liveShowing = () => liveState.phase === "ready" || (liveState.phase === "loading" && Boolean(liveState.url));
+
+  function ensureLive() {
+    if (!live) {
+      live = createLivePreview({
+        doc,
+        win: deps.window,
+        transport: deps.transport,
+        now: nowMs,
+        timers: { set: deps.setTimer, clear: deps.clearTimer },
+        onState: onLive,
+      });
+    }
+    return live;
+  }
+
+  function stopLive() {
+    if (live) live.stop();
+    live = null;
+    lastKey = null;
+    liveState = { phase: "idle" };
+    standLabel = "";
+    q.live.hidden = true;
+    q.liveImg.src = "";
+  }
+
+  function onLive(state) {
+    const before = liveShowing();
+    liveState = state;
+    if (state.phase === "stand-in") standLabel = state.label;
+    else if (state.phase === "ready") standLabel = "";
+    if (!ed || !ed.draft) return;
+    renderPreview();
+    const slot = ed.draft.slots[ed.sel];
+    if (before !== liveShowing() && slot && slot.block === "printer") renderOptions();
+  }
+
+  // Ask for a new picture only when what the frame would draw has changed.
+  function syncLive() {
+    if (!deps.transport || !ed || !ed.draft) return;
+    const key = draftKey(ed.draft);
+    if (key === lastKey) return;
+    lastKey = key;
+    ensureLive().request(ed.draft);
+  }
+
+  function pick(i) {
+    ed.sel = i;
+    renderSlots();
+    renderOptions();
+    renderPreview();
+  }
+
+  function altText() {
+    const parts = ed.draft.slots.map((slot, i) => `Slot ${i + 1}, ${slot ? BLOCK_NAMES[slot.block] : "empty"}`);
+    return `Board preview. ${parts.join(". ")}.`;
+  }
+
   // Start (or keep) editing what the hash names. The draft is taken from the hub's board
   // once, so a later poll never overwrites what is being typed.
   function open(view) {
@@ -117,6 +189,7 @@ export function createBoardEditor(deps) {
     // Already editing this board: a poll of the frame-control document never redraws it.
     if (ed && ed.key === key && ed.draft) return;
     if (!ed || ed.key !== key) {
+      stopLive();
       ed = { key, frame: view.frame, boardId: view.board, draft: null, base: "", sel: 0, printerState: "printing" };
       showText.reset();
       deps.calendarLoader.reset();
@@ -158,7 +231,7 @@ export function createBoardEditor(deps) {
     renderSlots();
     renderOptions();
     renderPreview();
-    q.pvNote.textContent = previewNote(label);
+    syncLive();
     q.save.textContent = isNew() ? "Create board" : "Save board";
     q.save.disabled = !dirty();
     q.del.hidden = isNew();
@@ -178,16 +251,29 @@ export function createBoardEditor(deps) {
   }
 
   function renderPreview() {
-    preview.update(ed.draft, {
-      selected: ed.sel,
-      printerState: ed.printerState,
-      onPick: (i) => {
-        ed.sel = i;
-        renderSlots();
-        renderOptions();
-        renderPreview();
-      },
-    });
+    const label = deps.frameLabel(ed.frame);
+    if (liveShowing()) {
+      q.live.hidden = false;
+      q.preview.hidden = true;
+      q.live.classList.toggle("is-loading", liveState.phase === "loading");
+      if (liveState.url && q.liveImg.src !== liveState.url) q.liveImg.src = liveState.url;
+      q.liveImg.alt = altText();
+      const o = slotOutline(ed.draft.layout, ed.sel);
+      q.outline.hidden = !o;
+      if (o) {
+        q.outline.style.left = `${o.left}%`;
+        q.outline.style.top = `${o.top}%`;
+        q.outline.style.width = `${o.width}%`;
+        q.outline.style.height = `${o.height}%`;
+      }
+      const notes = liveState.notes || [];
+      q.pvNote.textContent = [`This is how ${label} will draw it now, with the house's live data.`, ...notes].join(" ");
+      return;
+    }
+    q.live.hidden = true;
+    q.preview.hidden = false;
+    preview.update(ed.draft, { selected: ed.sel, printerState: ed.printerState, onPick: pick });
+    q.pvNote.textContent = standLabel || previewNote(label);
   }
 
   function renderLayouts() {
@@ -339,6 +425,8 @@ export function createBoardEditor(deps) {
     field.append(select);
     q.options.append(field);
     note("Live from the printer: idle, printing (percent and time left), paused, finished, or failed. A failed print redraws the frame at once.");
+    // The live picture uses the printer as it really is, so the chooser is for the stand-in only.
+    if (liveShowing()) return;
     q.options.append(make(doc, "div", "field-label", "Preview this state"));
     const seg = make(doc, "div", "seg");
     seg.setAttribute("role", "group");
@@ -461,6 +549,13 @@ export function createBoardEditor(deps) {
     q.save.addEventListener("click", save);
     q.del.addEventListener("click", askDelete);
     q.show.addEventListener("click", showNow);
+    q.liveImg.addEventListener("click", (ev) => {
+      if (!ed || !ed.draft) return;
+      const rect = q.liveImg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const i = slotAt(ed.draft.layout, (ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height);
+      if (i !== null) pick(i);
+    });
   }
 
   // Leaving with unsaved changes: ask first. Nothing is lost until the owner says Discard.
@@ -500,8 +595,14 @@ export function createBoardEditor(deps) {
     wire,
     open,
     close() {
+      stopLive();
       ed = null;
       syncDirty();
+    },
+    // The same draft again (the page's minute timer), so the tiles and the clock move on.
+    refresh() {
+      if (!deps.transport || !ed || !ed.draft) return;
+      ensureLive().request(ed.draft);
     },
     // The editor is showing (a board named by the hash), so the page leaves it be.
     active: () => ed !== null,

@@ -44,3 +44,27 @@ export const LAYOUT_RECTS = {
     { size: "small", x: 588, y: 324, w: 200, h: 144 },
   ],
 };
+
+// A slot's rectangle in percent of the stage, for an outline laid over the live picture.
+export function slotOutline(layout, index) {
+  const r = (LAYOUT_RECTS[layout] || [])[index];
+  if (!r) return null;
+  return {
+    left: (r.x / STAGE.w) * 100,
+    top: (r.y / STAGE.h) * 100,
+    width: (r.w / STAGE.w) * 100,
+    height: (r.h / STAGE.h) * 100,
+  };
+}
+
+// The slot under a point given as fractions (0 to 1) of the picture, or null in a gap or margin.
+export function slotAt(layout, fx, fy) {
+  const x = fx * STAGE.w;
+  const y = fy * STAGE.h;
+  const rects = LAYOUT_RECTS[layout] || [];
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i];
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return i;
+  }
+  return null;
+}

@@ -458,6 +458,25 @@ transport: `boards-flows.js` (`saveBoard`, `deleteBoard`, `addEntry`, `removeEnt
   dirty a `beforeunload` warning is on. Discard drops the draft; nothing is lost until the owner says so.
 - **Calendar read.** The editor reads the calendar list once per open (`createCalendarLoader`); a failure (the tunnel, no
   network) is remembered and only "Try again" reads again.
+- **Live preview.** The editor shows the picture a frame would draw, from the hub's own renderer, with the house's
+  live data (design: `docs/superpowers/specs/2026-12-04-board-real-preview-design.md`). Pure rules:
+  `board-preview-live-model.js` (`liveBody`, `draftKey`, `outcomeOf`, `slotNotes`, `standInLabel`, `DEBOUNCE_MS` 300,
+  `REFRESH_MS` 60000, `TIMEOUT_MS` 5000); the loader is `board-preview-live.js` (`createLivePreview`: debounce, one
+  abortable request, a sequence guard so an older answer never replaces a newer one, one blob URL at a time, one retry
+  after 1 s for a 429 or 503). `rooms.js` supplies `liveTransport` (`POST /api/board-preview` with `X-Snaphouse: 1`;
+  a non-200 answer is returned as data, never thrown) and registers the 60 s refresh with `page-timers.js` (not in
+  panel mode); `boardEditor.refresh()` does nothing while the editor is closed. A request goes out only when the draft's
+  `draftKey` changes (a name edit or tapping another slot asks for nothing). **Outline:** `#be-outline` sits over
+  `#be-live-img` at the chosen slot's rectangle in percent of the stage (`slotOutline` in `board-layouts.js`), never in
+  the picture; tapping the picture hit-tests the same rectangles (`slotAt`, a tap in a gap or margin picks nothing)
+  and picks that slot. While a new picture loads the old one stays, dimmed to 60 percent. The note reads "This is how
+  <frame> will draw it now, with the house's live data." plus one sentence per slot without data ("Weather has no data
+  right now."); the image `alt` lists every slot and its block. **Stand-in:** on a 404, a 5xx, a network error, a
+  timeout or a second 429 or 503 the existing drawing returns, relabelled "Sample preview. Live data is not available
+  right now.", and on a 403 (the tunnel) "Live preview only works on the home Wi-Fi."; neither raises a toast or an
+  error line. "Preview this state" (printer) is stand-in only and hidden while the live picture shows. Leaving the
+  editor stops the loader and revokes the blob URL. Without a `transport` the editor behaves as before. Tests:
+  `board-preview-live-model.test.js`, `board-preview-live.test.js`, `boards-editor-live.test.js`.
 - **Slots.** Each slot offers only blocks that fit its size; a small slot says calendar needs a large or wide slot.
   Changing layout keeps blocks that still fit. The printer slot offers "Whichever is printing" (the page has no printer
   list yet); calendar slots list the linked calendars by provider and date, or all of them.

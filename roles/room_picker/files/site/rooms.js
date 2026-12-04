@@ -118,6 +118,7 @@ import { macSource, parseMusicState } from "./music-model.js";
 import { nowView as nowTrackView } from "./now-model.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
+import { REFRESH_MS } from "./board-preview-live-model.js";
 import { createCalendarsCard } from "./calendars-card.js";
 import { showBoardBody } from "./boards-model.js";
 import { FEED_POLL_MS, parseCalendars } from "./calendars-model.js";
@@ -680,6 +681,11 @@ async function start() {
   }
   timers.add(refreshCalendars, FEED_POLL_MS);
   timers.add(refreshMusicPins, FEED_POLL_MS);
+
+  // The live board preview asks again each minute while the editor is open (it sleeps with the tab).
+  if (!PANEL_MODE) {
+    timers.add(() => boardEditor.refresh(), REFRESH_MS);
+  }
   timers.start();
 
   // The URL hash is the screen and the chosen frame: Back, forward, and a shared
@@ -5651,8 +5657,19 @@ const calendarsApi = {
 };
 const calendarsCard = createCalendarsCard(calendarsApi);
 
+// One request for the picture the frame would draw. A non-200 answer is data, not an error: the
+// editor reads the status and falls back to its stand-in; only a network failure throws.
+async function liveTransport(body, signal) {
+  const { url, init } = apiRequest("/api/board-preview", body);
+  const response = await fetch(url, { ...init, signal });
+  const header = response.headers.get("X-Board-Preview");
+  const blob = response.status === 200 ? await response.blob() : null;
+  return { status: response.status, header, blob };
+}
+
 const boardEditor = createBoardEditor({
   ...boardsDeps,
+  transport: liveTransport,
   calendarLoader: createCalendarLoader(async () => {
     const { status, text } = await calendarsApi.get("/api/boards/calendars");
     if (status === 403) {
