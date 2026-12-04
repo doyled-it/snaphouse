@@ -6,6 +6,7 @@ export const REFRESH_MS = 60000;
 export const TIMEOUT_MS = 5000;
 
 const UNAVAILABLE = "Sample preview. Live data is not available right now.";
+const INVALID_FALLBACK = "This board cannot be drawn yet.";
 const TUNNEL = "Live preview only works on the home Wi-Fi.";
 
 // The request body: the draft's layout and slots only (never the name or id).
@@ -31,11 +32,12 @@ export function draftKey(draft) {
   return JSON.stringify(canonical(liveBody(draft)));
 }
 
-// "live" shows the picture, "tunnel" and "unavailable" show the stand-in, "retry" asks once more.
+// "live" shows the picture, "tunnel", "invalid" and "unavailable" show the stand-in, "retry" asks once more.
 export function outcomeOf(status) {
   if (status === 200) return "live";
   if (status === 403) return "tunnel";
   if (status === 429 || status === 503) return "retry";
+  if (status === 400) return "invalid";
   return "unavailable";
 }
 
@@ -60,6 +62,17 @@ export function slotNotes(header, draft) {
   return notes;
 }
 
-export function standInLabel(outcome) {
-  return outcome === "tunnel" ? TUNNEL : UNAVAILABLE;
+// `error` is the hub's own sentence for a refused draft (outcome "invalid").
+export function standInLabel(outcome, error) {
+  if (outcome === "tunnel") return TUNNEL;
+  if (outcome === "invalid") {
+    return `Sample preview. ${typeof error === "string" && error.trim() ? error.trim() : INVALID_FALLBACK}`;
+  }
+  return UNAVAILABLE;
+}
+
+// A reply is a picture only when the server says PNG and the blob agrees.
+export function isPng(contentType, blobType) {
+  const png = (v) => typeof v === "string" && v.split(";")[0].trim().toLowerCase() === "image/png";
+  return png(contentType) && png(blobType);
 }

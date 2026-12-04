@@ -3,9 +3,11 @@
 //   transport(body, signal) -> Promise<{ status, header, blob }>
 // It owns the debounce, one abortable request at a time, a sequence guard so an older answer never
 // replaces a newer one, one blob URL at a time and the request timeout. `onState` receives
-//   { phase: "loading", url? }
-//   { phase: "ready", url, notes }
-//   { phase: "stand-in", outcome: "tunnel" | "unavailable", label }
+//   { phase: "loading", url?, snapshot?, notes? }   snapshot: the draft the picture on screen was drawn from
+//   { phase: "ready", url, notes, snapshot }
+//   { phase: "stand-in", outcome: "tunnel" | "invalid" | "unavailable", label }
+// The snapshot is a deep copy ({ layout, slots }) taken when the request fires, so an edit made in
+// place afterwards never changes what the picture on screen is said to show.
 import { DEBOUNCE_MS, TIMEOUT_MS, liveBody, outcomeOf, slotNotes, standInLabel } from "./board-preview-live-model.js";
 
 const RETRY_MS = 1000;
@@ -19,10 +21,14 @@ export function createLivePreview({ doc, win, transport, now, timers, onState })
   let retry = null;
   let timeout = null;
   let url = null;
+  let shown = null;
+  let shownNotes = [];
 
   function revoke() {
     if (url) win.URL.revokeObjectURL(url);
     url = null;
+    shown = null;
+    shownNotes = [];
   }
 
   function clearTimers() {
@@ -42,15 +48,15 @@ export function createLivePreview({ doc, win, transport, now, timers, onState })
   }
 
   function loading() {
-    onState(url ? { phase: "loading", url } : { phase: "loading" });
+    onState(url ? { phase: "loading", url, snapshot: shown, notes: shownNotes } : { phase: "loading" });
   }
 
-  function standIn(outcome) {
+  function standIn(outcome, error) {
     revoke();
-    onState({ phase: "stand-in", outcome, label: standInLabel(outcome) });
+    onState({ phase: "stand-in", outcome, label: standInLabel(outcome, error) });
   }
 
-  async function attempt(mine, draft, body, tried) {
+  async function attempt(mine, snap, body, tried) {
     const ctl = new Abort();
     controller = ctl;
     let timedOut = false;
@@ -73,15 +79,17 @@ export function createLivePreview({ doc, win, transport, now, timers, onState })
       const next = win.URL.createObjectURL(result.blob);
       revoke();
       url = next;
-      onState({ phase: "ready", url, notes: slotNotes(result.header, draft) });
+      shown = snap;
+      shownNotes = slotNotes(result.header, snap);
+      onState({ phase: "ready", url, notes: shownNotes, snapshot: snap });
     } else if (outcome === "retry" && !tried) {
       loading();
       retry = timers.set(() => {
         retry = null;
-        if (mine === seq && !stopped) attempt(mine, draft, body, true);
+        if (mine === seq && !stopped) attempt(mine, snap, body, true);
       }, RETRY_MS);
     } else {
-      standIn(outcome === "tunnel" ? "tunnel" : "unavailable");
+      standIn(outcome === "retry" || outcome === "live" ? "unavailable" : outcome, result.error);
     }
   }
 
@@ -90,15 +98,36 @@ export function createLivePreview({ doc, win, transport, now, timers, onState })
     if (stopped) return;
     cancelInFlight();
     const mine = ++seq;
+    const body = liveBody(draft);
+    const snap = JSON.parse(JSON.stringify(body));
     loading();
-    attempt(mine, draft, liveBody(draft), false);
+    attempt(mine, snap, body, false);
   }
 
   return {
     request(draft) {
       if (stopped) return;
+      seq += 1; // an answer for an older edit that lands before the debounce ends is dropped
       if (debounce !== null) timers.clear(debounce);
       debounce = timers.set(() => fire(draft), DEBOUNCE_MS);
+    },
+    // The draft cannot be drawn: stand in with this sentence and send nothing.
+    reject(sentence) {
+      if (stopped) return;
+      seq += 1;
+      if (debounce !== null) timers.clear(debounce);
+      debounce = null;
+      cancelInFlight();
+      standIn("invalid", sentence);
+    },
+    // The picture on screen would not decode: stand in and ignore any answer still in flight.
+    broken() {
+      if (stopped) return;
+      seq += 1;
+      if (debounce !== null) timers.clear(debounce);
+      debounce = null;
+      cancelInFlight();
+      standIn("unavailable");
     },
     stop() {
       stopped = true;

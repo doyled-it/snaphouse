@@ -269,3 +269,97 @@ test("an answer in time clears the timeout", async () => {
   assert.equal(h.calls[0].signal.aborted, false);
   assert.equal(h.last().phase, "ready");
 });
+
+test("a 400 stands in with the hub's own sentence, tagged invalid", async () => {
+  const h = harness();
+  h.preview.request(draftA);
+  h.advance(300);
+  h.calls[0].resolve({ status: 400, error: "That is not a valid list of calendars." });
+  await h.tick();
+  assert.deepEqual(h.last(), { phase: "stand-in", outcome: "invalid", label: "Sample preview. That is not a valid list of calendars." });
+});
+
+test("reject() stands in with the given sentence and cancels what is pending", async () => {
+  const h = harness();
+  h.preview.request(draftA);
+  h.advance(300);
+  h.preview.reject("Pick at least one calendar, or show them all.");
+  assert.equal(h.calls[0].signal.aborted, true);
+  assert.equal(h.last().outcome, "invalid");
+  assert.equal(h.last().label, "Sample preview. Pick at least one calendar, or show them all.");
+  h.preview.request(draftB);
+  h.preview.reject("Pick at least one calendar, or show them all.");
+  h.advance(1000);
+  assert.equal(h.calls.length, 1, "the debounced request was cancelled");
+});
+
+test("a ready picture carries its own copy of the draft; later edits never change it", async () => {
+  const h = harness();
+  const d = { layout: "halves", slots: [{ block: "time", options: { a: [1] } }, null] };
+  h.preview.request(d);
+  h.advance(300);
+  d.slots[0] = { block: "weather", options: {} };
+  h.ok(h.calls[0]);
+  await h.tick();
+  const s = h.last();
+  assert.equal(s.phase, "ready");
+  assert.equal(s.snapshot.layout, "halves");
+  assert.equal(s.snapshot.slots[0].block, "time");
+  assert.deepEqual(s.notes, [], "notes read the snapshot: slot 0 is live");
+});
+
+test("notes name the block that was drawn, not the one edited in place meanwhile", async () => {
+  const h = harness();
+  const d = { layout: "halves", slots: [{ block: "time", options: {} }, { block: "weather", options: {} }] };
+  h.preview.request(d);
+  h.advance(300);
+  d.slots[1] = { block: "temp", options: {} };
+  h.ok(h.calls[0]);
+  await h.tick();
+  assert.deepEqual(h.last().notes, ["Weather has no data right now."]);
+});
+
+test("a loading state keeps the snapshot of the picture still on screen", async () => {
+  const h = harness();
+  h.preview.request(draftA);
+  h.advance(300);
+  h.ok(h.calls[0]);
+  await h.tick();
+  const other = { layout: "focus", slots: [null, null, null, null, null] };
+  h.preview.request(other);
+  h.advance(300);
+  const s = h.last();
+  assert.equal(s.phase, "loading");
+  assert.equal(s.snapshot.layout, "halves");
+});
+
+test("an answer that lands inside the debounce of a newer edit is dropped", async () => {
+  const h = harness();
+  h.preview.request(draftA);
+  h.advance(300);
+  h.preview.request(draftB);
+  const before = h.states.length;
+  h.ok(h.calls[0]);
+  await h.tick();
+  assert.equal(h.states.length, before, "nothing drawn from the old answer");
+  assert.equal(h.created.length, 0);
+  h.advance(300);
+  assert.equal(h.calls.length, 2);
+});
+
+test("broken() drops the picture for the stand-in and ignores the answer in flight", async () => {
+  const h = harness();
+  h.preview.request(draftA);
+  h.advance(300);
+  h.ok(h.calls[0]);
+  await h.tick();
+  h.preview.request(draftB);
+  h.advance(300);
+  h.preview.broken();
+  assert.equal(h.last().phase, "stand-in");
+  assert.equal(h.last().outcome, "unavailable");
+  assert.equal(h.revoked.length, 1);
+  h.ok(h.calls[1]);
+  await h.tick();
+  assert.equal(h.last().phase, "stand-in");
+});

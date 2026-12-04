@@ -86,6 +86,8 @@ export function createBoardEditor(deps) {
   let ed = null; // the board being edited
   let live = null; // the live preview loader, made when a draft first needs it
   let liveState = { phase: "idle" };
+  let askedKey = null; // the draft key of the last request, so a refused draft is not re-sent
+  let blockedKey = null; // a draft key the hub refused (400); the minute refresh skips it
   let standLabel = "";
   let lastKey = null;
   const showText = createShowNowText();
@@ -144,6 +146,8 @@ export function createBoardEditor(deps) {
     if (live) live.stop();
     live = null;
     lastKey = null;
+    askedKey = null;
+    blockedKey = null;
     liveState = { phase: "idle" };
     standLabel = "";
     q.live.hidden = true;
@@ -153,6 +157,7 @@ export function createBoardEditor(deps) {
   function onLive(state) {
     const before = liveShowing();
     liveState = state;
+    if (state.phase === "stand-in" && state.outcome === "invalid" && askedKey !== null) blockedKey = askedKey;
     if (state.phase === "stand-in") standLabel = state.label;
     else if (state.phase === "ready") standLabel = "";
     if (!ed || !ed.draft) return;
@@ -167,7 +172,32 @@ export function createBoardEditor(deps) {
     const key = draftKey(ed.draft);
     if (key === lastKey) return;
     lastKey = key;
+    askLive(key);
+  }
+
+  // The page's own rules come first: a draft the editor already refuses is never sent. The
+  // name is not part of the picture, so a blank one does not count.
+  function askLive(key) {
+    const check = checkBoard({ ...ed.draft, name: "Preview" });
+    if (!check.ok) {
+      askedKey = null;
+      ensureLive().reject(check.error);
+      return;
+    }
+    if (key === blockedKey) return;
+    blockedKey = null;
+    askedKey = key;
     ensureLive().request(ed.draft);
+  }
+
+  // The picture on screen was drawn from its own copy of the draft; the outline, taps and the
+  // alt text follow that copy, never the draft being edited.
+  function shownDraft() {
+    return liveState.snapshot || ed.draft;
+  }
+
+  function shownLayoutMatches() {
+    return shownDraft().layout === ed.draft.layout;
   }
 
   function pick(i) {
@@ -178,7 +208,7 @@ export function createBoardEditor(deps) {
   }
 
   function altText() {
-    const parts = ed.draft.slots.map((slot, i) => `Slot ${i + 1}, ${slot ? BLOCK_NAMES[slot.block] : "empty"}`);
+    const parts = shownDraft().slots.map((slot, i) => `Slot ${i + 1}, ${slot ? BLOCK_NAMES[slot.block] : "empty"}`);
     return `Board preview. ${parts.join(". ")}.`;
   }
 
@@ -258,7 +288,7 @@ export function createBoardEditor(deps) {
       q.live.classList.toggle("is-loading", liveState.phase === "loading");
       if (liveState.url && q.liveImg.src !== liveState.url) q.liveImg.src = liveState.url;
       q.liveImg.alt = altText();
-      const o = slotOutline(ed.draft.layout, ed.sel);
+      const o = shownLayoutMatches() ? slotOutline(ed.draft.layout, ed.sel) : null;
       q.outline.hidden = !o;
       if (o) {
         q.outline.style.left = `${o.left}%`;
@@ -549,11 +579,16 @@ export function createBoardEditor(deps) {
     q.save.addEventListener("click", save);
     q.del.addEventListener("click", askDelete);
     q.show.addEventListener("click", showNow);
+    q.liveImg.addEventListener("error", () => {
+      if (!ed || !live || !liveShowing()) return;
+      live.broken();
+    });
     q.liveImg.addEventListener("click", (ev) => {
       if (!ed || !ed.draft) return;
       const rect = q.liveImg.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
-      const i = slotAt(ed.draft.layout, (ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height);
+      if (!liveShowing() || !shownLayoutMatches()) return;
+      const i = slotAt(shownDraft().layout, (ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height);
       if (i !== null) pick(i);
     });
   }
@@ -602,7 +637,7 @@ export function createBoardEditor(deps) {
     // The same draft again (the page's minute timer), so the tiles and the clock move on.
     refresh() {
       if (!deps.transport || !ed || !ed.draft) return;
-      ensureLive().request(ed.draft);
+      askLive(draftKey(ed.draft));
     },
     // The editor is showing (a board named by the hash), so the page leaves it be.
     active: () => ed !== null,

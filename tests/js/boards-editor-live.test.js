@@ -18,7 +18,7 @@ const BOARDS = [
   },
 ];
 
-function setup({ noTransport = false } = {}) {
+function setup({ noTransport = false, rows = [] } = {}) {
   const doc = pageDocument();
   const control = { available: true, boardsAvailable: true, boards: BOARDS, frames: { office: { schedule: [], gap: 5, pin: null } } };
   let nextId = 1;
@@ -41,7 +41,7 @@ function setup({ noTransport = false } = {}) {
     toast: (t) => toasts.push(t),
     refreshControl: async () => {},
     sendShowBoard: async () => ({ ok: true, data: {} }),
-    calendarLoader: createCalendarLoader(async () => ({ ok: true, rows: [] })),
+    calendarLoader: createCalendarLoader(async () => ({ ok: true, rows })),
     clock: () => "9:51",
     navigate: () => {},
     onDirty: () => {},
@@ -254,7 +254,7 @@ test("rooms.js supplies the transport (guarded POST) and a 60 s refresh through 
   assert.match(body, /X-Board-Preview/);
   assert.match(body, /signal/);
   assert.match(ROOMS, /if \(!PANEL_MODE\) \{\s*timers\.add\(\(\) => boardEditor\.refresh\(\), REFRESH_MS\);/);
-  assert.match(ROOMS, /import \{ REFRESH_MS \} from "\.\/board-preview-live-model\.js";/);
+  assert.match(ROOMS, /import \{ REFRESH_MS, isPng \} from "\.\/board-preview-live-model\.js";/);
 });
 
 test("the live preview modules never load on the wall panel", () => {
@@ -262,4 +262,171 @@ test("the live preview modules never load on the wall panel", () => {
     const src = readFileSync(new URL(`../../roles/room_picker/files/site/${f}`, import.meta.url), "utf8");
     assert.doesNotMatch(src, /board-preview-live|boards-editor/, f);
   }
+});
+
+const CAL_ROWS = [
+  { id: "c1", kind: "google", added: null },
+  { id: "c2", kind: "proton", added: null },
+];
+const NO_CALENDARS = "Pick at least one calendar, or show them all.";
+
+async function calendarDraft(h) {
+  h.open();
+  await flush();
+  h.advance(300);
+  h.live(h.calls[0]);
+  await flush();
+  const select = h.el("be-slots").children[0].querySelector("select");
+  select.value = "calendar";
+  await select.dispatch("change");
+  await flush();
+  h.advance(300);
+  h.live(h.calls[1]);
+  await flush();
+}
+
+async function tick(input, checked) {
+  input.checked = checked;
+  await input.dispatch("change");
+}
+
+test("a draft the page already refuses is never sent; the stand-in carries the sentence", async () => {
+  const h = setup({ rows: CAL_ROWS });
+  await calendarDraft(h);
+  const inputs = () => h.el("be-options").querySelectorAll("input");
+  await tick(inputs()[0], false); // All calendars off: both ticked
+  h.advance(300);
+  h.live(h.calls[2]);
+  await flush();
+  const sent = h.calls.length;
+  await tick(inputs()[1], false);
+  await tick(inputs()[2], false); // none left
+  h.advance(1000);
+  assert.equal(h.calls.length, sent, "no request for an empty calendar list");
+  assert.equal(h.el("be-live").hidden, true);
+  assert.equal(h.el("be-pv-note").textContent, `Sample preview. ${NO_CALENDARS}`);
+  h.editor.refresh();
+  h.advance(1000);
+  assert.equal(h.calls.length, sent, "the minute refresh does not send it either");
+  assert.deepEqual(h.toasts, []);
+  await tick(inputs()[1], true);
+  h.advance(300);
+  assert.equal(h.calls.length, sent + 1, "a fixed draft is sent again");
+});
+
+test("a blank name never blocks the picture; the name is not sent", async () => {
+  const h = setup();
+  h.open();
+  h.el("be-name").value = "";
+  await h.el("be-name").dispatch("input");
+  const select = h.el("be-slots").children[2].querySelector("select");
+  select.value = "temp";
+  await select.dispatch("change");
+  h.advance(300);
+  assert.ok(h.calls.length >= 1);
+});
+
+test("a 400 shows the hub's sentence and the refresh does not send it again until the draft changes", async () => {
+  const h = setup();
+  h.open();
+  h.advance(300);
+  h.calls[0].resolve({ status: 400, header: null, error: "That is not a valid list of calendars." });
+  await flush();
+  assert.equal(h.el("be-live").hidden, true);
+  assert.equal(h.el("be-pv-note").textContent, "Sample preview. That is not a valid list of calendars.");
+  assert.deepEqual(h.toasts, []);
+  h.editor.refresh();
+  h.advance(1000);
+  assert.equal(h.calls.length, 1);
+  const select = h.el("be-slots").children[2].querySelector("select");
+  select.value = "temp";
+  await select.dispatch("change");
+  h.advance(300);
+  assert.equal(h.calls.length, 2);
+  h.editor.refresh();
+  h.advance(300);
+  assert.equal(h.calls.length, 3, "a changed draft is asked about again, and the refresh works as before");
+});
+
+test("a layout switch while loading hides the outline and ignores taps until the new picture arrives", async () => {
+  const h = setup();
+  await showLive(h);
+  const six = h.el("be-layouts").children.find((b) => b.textContent.includes("Six"));
+  await six.dispatch("click");
+  h.advance(300);
+  assert.equal(h.el("be-live").classList.contains("is-loading"), true);
+  assert.equal(h.el("be-live").hidden, false, "the old picture stays");
+  assert.equal(h.el("be-outline").hidden, true);
+  const img = h.el("be-live-img");
+  img.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 480 });
+  await img.dispatch("click", { clientX: 700, clientY: 400 });
+  assert.match(h.el("be-options").children[0].textContent, /^Slot 1: Time/, "the tap picked nothing");
+  assert.match(img.alt, /Slot 5, empty/, "the alt text names the picture on screen (Focus has five slots)");
+  h.live(h.calls[1]);
+  await flush();
+  assert.equal(h.el("be-outline").hidden, false);
+  const o = slotOutline("six", 0);
+  assert.equal(h.el("be-outline").style.left, `${o.left}%`);
+  await img.dispatch("click", { clientX: 700, clientY: 400 });
+  assert.doesNotMatch(h.el("be-options").children[0].textContent, /^Slot 1:/);
+});
+
+test("an answer that lands inside the debounce of a newer edit is not drawn", async () => {
+  const h = setup();
+  h.open();
+  h.advance(300);
+  const select = h.el("be-slots").children[2].querySelector("select");
+  select.value = "temp";
+  await select.dispatch("change");
+  h.live(h.calls[0]);
+  await flush();
+  assert.equal(h.el("be-live").hidden, true, "the old picture was not drawn under the new draft");
+  assert.deepEqual(h.revoked, []);
+  h.advance(300);
+  h.live(h.calls[1]);
+  await flush();
+  assert.equal(h.el("be-live").hidden, false);
+});
+
+test("an in-place block change while a request is in flight leaves the alt text and notes on the picture's own draft", async () => {
+  const h = setup();
+  await showLive(h);
+  const select = h.el("be-slots").children[2].querySelector("select");
+  select.value = "temp";
+  await select.dispatch("change");
+  h.advance(300);
+  assert.match(h.el("be-live-img").alt, /Slot 3, empty/);
+  assert.doesNotMatch(h.el("be-live-img").alt, /Temp/);
+  assert.match(h.el("be-pv-note").textContent, /Weather has no data right now\./);
+  h.calls[1].resolve({ status: 200, header: JSON.stringify({ slots: ["live", "live", "none", "live", "live"] }), blob: { name: "b" } });
+  await flush();
+  assert.match(h.el("be-live-img").alt, /Slot 3, /);
+  assert.match(h.el("be-pv-note").textContent, /has no data right now\./);
+});
+
+test("an image that will not decode drops to the stand-in", async () => {
+  const h = setup();
+  await showLive(h);
+  await h.el("be-live-img").dispatch("error");
+  assert.equal(h.el("be-live").hidden, true);
+  assert.equal(h.el("be-preview").hidden, false);
+  assert.equal(h.el("be-pv-note").textContent, "Sample preview. Live data is not available right now.");
+  assert.deepEqual(h.toasts, []);
+});
+
+test("an image error with nothing showing does nothing", async () => {
+  const h = setup();
+  h.open();
+  await h.el("be-live-img").dispatch("error");
+  assert.equal(h.el("be-preview").hidden, false);
+  assert.doesNotMatch(h.el("be-pv-note").textContent, /Live data is not available/);
+});
+
+test("rooms.js refuses a reply that is not a PNG and passes a 400's sentence on", () => {
+  const fn = ROOMS.slice(ROOMS.indexOf("async function liveTransport("));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  assert.match(body, /isPng\(response\.headers\.get\("Content-Type"\), blob\.type\)/);
+  assert.match(body, /status: 415/);
+  assert.match(body, /error/);
+  assert.match(ROOMS, /isPng/);
 });

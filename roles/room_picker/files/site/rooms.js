@@ -118,7 +118,7 @@ import { macSource, parseMusicState } from "./music-model.js";
 import { nowView as nowTrackView } from "./now-model.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
-import { REFRESH_MS } from "./board-preview-live-model.js";
+import { REFRESH_MS, isPng } from "./board-preview-live-model.js";
 import { createCalendarsCard } from "./calendars-card.js";
 import { showBoardBody } from "./boards-model.js";
 import { FEED_POLL_MS, parseCalendars } from "./calendars-model.js";
@@ -5663,7 +5663,20 @@ async function liveTransport(body, signal) {
   const { url, init } = apiRequest("/api/board-preview", body);
   const response = await fetch(url, { ...init, signal });
   const header = response.headers.get("X-Board-Preview");
+  if (response.status === 400) {
+    // The hub's own sentence for a draft it refuses.
+    let error = null;
+    try {
+      const data = await response.json();
+      if (data && typeof data.error === "string") error = data.error;
+    } catch {
+      error = null;
+    }
+    return { status: 400, header, blob: null, error };
+  }
   const blob = response.status === 200 ? await response.blob() : null;
+  // A 200 that is not a PNG (a proxy page, a cut-off body) is not a picture.
+  if (blob && !isPng(response.headers.get("Content-Type"), blob.type)) return { status: 415, header, blob: null };
   return { status: response.status, header, blob };
 }
 

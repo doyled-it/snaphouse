@@ -5,6 +5,7 @@ import {
   REFRESH_MS,
   TIMEOUT_MS,
   draftKey,
+  isPng,
   liveBody,
   outcomeOf,
   slotNotes,
@@ -51,7 +52,7 @@ test("outcomeOf maps every status", () => {
     [404, "unavailable"],
     [500, "unavailable"],
     [502, "unavailable"],
-    [400, "unavailable"],
+    [400, "invalid"],
     ["network", "unavailable"],
     ["timeout", "unavailable"],
   ];
@@ -77,4 +78,20 @@ test("standInLabel", () => {
   assert.equal(standInLabel("tunnel"), "Live preview only works on the home Wi-Fi.");
   assert.equal(standInLabel("unavailable"), "Sample preview. Live data is not available right now.");
   assert.equal(standInLabel("retry"), "Sample preview. Live data is not available right now.");
+});
+
+test("400 is an invalid draft, shown with the hub's own sentence", () => {
+  assert.equal(outcomeOf(400), "invalid");
+  assert.equal(standInLabel("invalid", "That is not a valid list of calendars."), "Sample preview. That is not a valid list of calendars.");
+  assert.equal(standInLabel("invalid", ""), "Sample preview. This board cannot be drawn yet.");
+  assert.equal(standInLabel("invalid", 5), "Sample preview. This board cannot be drawn yet.");
+});
+
+test("only a PNG reply counts as a picture", () => {
+  assert.equal(isPng("image/png", "image/png"), true);
+  assert.equal(isPng("image/png; charset=binary", "image/png"), true);
+  assert.equal(isPng("text/html", "text/html"), false);
+  assert.equal(isPng(null, "image/png"), false);
+  assert.equal(isPng("image/png", "text/html"), false);
+  assert.equal(isPng("image/png", ""), false);
 });
