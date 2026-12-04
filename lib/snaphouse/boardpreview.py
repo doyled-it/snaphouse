@@ -10,6 +10,15 @@ service has no business near it. It reads two world-readable files and writes no
 
 Logs carry counts, status classes and timings only. Never a board name, option, event
 title, value, forecast or coordinate.
+
+Known limits:
+- The forecast fetch ends within about 15 s: DNS and the TLS handshake each get one 5 s
+  socket timeout, then the body is read in chunks against a 5 s total deadline. After that
+  the worker ends and releases the one fetch slot. A request waits at most the preview
+  deadline, and a result that lands later is kept for the next request.
+- A cache-hit request can wait up to the preview deadline when the held forecast has
+  expired, and the one fetch slot is global, so a changed city waits behind a stuck fetch.
+- A refresh that fails replaces a still-useful forecast with "no forecast" for 60 s.
 """
 
 from __future__ import annotations
@@ -290,7 +299,7 @@ def fetch_forecast_bytes(
             while len(data) <= max_bytes:
                 if monotonic() - started > deadline_s:
                     return None
-                chunk = response.read(min(8192, max_bytes + 1 - len(data)))
+                chunk = response.read1(min(8192, max_bytes + 1 - len(data)))
                 if not chunk:
                     break
                 data += chunk
@@ -339,7 +348,9 @@ class PreviewService:
         busy_wait_s: float = BUSY_WAIT_S,
         monotonic: Callable[[], float] = time.monotonic,
         forecast_deadline_s: float = FORECAST_DEADLINE_S,
+        thread_factory: Callable = threading.Thread,
     ) -> None:
+        self._thread_factory = thread_factory
         self._monotonic = monotonic
         self._forecast_deadline_s = forecast_deadline_s
         self._board_data_path = Path(board_data_path)
@@ -376,31 +387,36 @@ class PreviewService:
                 return self._entry_view(held)
         if not self._flight.acquire(blocking=False):
             return self._entry_view(held)
-        box: dict = {}
         done = threading.Event()
 
         def work() -> None:
             try:
-                box["raw"] = self._fetch_forecast(*location)
-            except Exception:  # noqa: BLE001
-                box["raw"] = None
+                try:
+                    raw = self._fetch_forecast(*location)
+                except Exception:  # noqa: BLE001
+                    raw = None
+                decoded = None
+                if isinstance(raw, (bytes, bytearray)):
+                    try:
+                        decoded = json.loads(bytes(raw).decode("utf-8"))
+                    except (ValueError, RecursionError):
+                        decoded = None
+                ttl = FORECAST_TTL_S if decoded is not None else FORECAST_FAIL_TTL_S
+                with self._forecast_lock:
+                    self._forecasts[location] = (self._monotonic(), decoded, ttl)
             finally:
                 done.set()
                 self._flight.release()
 
-        threading.Thread(target=work, name="forecast-fetch", daemon=True).start()
-        raw = box.get("raw") if done.wait(self._forecast_deadline_s) else None
-        decoded = None
-        if isinstance(raw, (bytes, bytearray)):
-            try:
-                decoded = json.loads(bytes(raw).decode("utf-8"))
-            except (ValueError, RecursionError):
-                decoded = None
-        ttl = FORECAST_TTL_S if decoded is not None else FORECAST_FAIL_TTL_S
-        entry = (self._monotonic(), decoded, ttl)
+        try:
+            self._thread_factory(target=work, name="forecast-fetch", daemon=True).start()
+        except Exception:  # noqa: BLE001 - no thread means no fetch, and the slot must not stay taken
+            self._flight.release()
+            return self._entry_view(held)
+        if not done.wait(self._forecast_deadline_s):
+            return self._entry_view(held)
         with self._forecast_lock:
-            self._forecasts[location] = entry
-        return self._entry_view(entry)
+            return self._entry_view(self._forecasts.get(location))
 
     @staticmethod
     def _entry_view(entry: Optional[tuple]) -> tuple:

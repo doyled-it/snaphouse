@@ -492,6 +492,8 @@ class Resp:
         out, self._body = self._body[:n], self._body[n:]
         return out
 
+    read1 = read
+
     def __enter__(self):
         return self
 
@@ -836,3 +838,64 @@ def test_data_version_changes_for_two_equal_size_atomic_replacements(tmp_path):
     os.utime(staged, ns=fixed)
     os.replace(staged, target)
     assert boardpreview.data_version(target) != before
+
+
+def test_forecast_fetch_total_time_is_bounded_with_read1_chunks():
+    now = [0.0]
+
+    class Dripper:
+        status = 200
+
+        def read1(self, n=-1):
+            now[0] += 1.0  # a byte a second, forever
+            return b"x"
+
+        def read(self, n=-1):
+            now[0] += 100.0  # read() can block for a whole body; a test that uses it overshoots
+            return b"x"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    opener = Opener(Dripper())
+    assert boardpreview.fetch_forecast_bytes(GOOD, opener, monotonic=lambda: now[0]) is None
+    assert now[0] <= 7.0  # ended within a chunk of the 5 s deadline
+    assert opener.calls[0][1] <= 5
+
+
+def test_a_fetch_finishing_after_the_wait_is_used_by_the_next_request(env):
+    env.write_location()
+    env.fetch_gate = threading.Event()
+    app = env.app(forecast_deadline_s=0.2)
+    first = weather_post(app)
+    assert slots_of(first)[0] == "stale"
+    env.fetch_gate.set()
+    service = app._service
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not service._forecasts:
+        time.sleep(0.01)
+    assert service._forecasts
+    second = weather_post(app)
+    assert slots_of(second)[0] == "live"
+    assert len(env.forecasts) == 1
+
+
+def test_a_thread_that_will_not_start_does_not_leave_the_flight_locked(env):
+    env.write_location()
+    state = {"fail": True}
+
+    class Thread(threading.Thread):
+        def start(self):
+            if state["fail"]:
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    service = env.service(thread_factory=Thread)
+    assert service.render(draft(s0="weather"))
+    assert env.forecasts == []
+    state["fail"] = False
+    service.render(draft(s0="weather"))
+    assert len(env.forecasts) == 1
