@@ -181,11 +181,16 @@ export function createBoardEditor(deps) {
     const check = checkBoard({ ...ed.draft, name: "Preview" });
     if (!check.ok) {
       askedKey = null;
+      blockedKey = null; // a refusal from the hub is forgotten once the page refuses something else
       ensureLive().reject(check.error);
       return;
     }
     if (key === blockedKey) return;
     blockedKey = null;
+    if (standLabel) {
+      standLabel = ""; // the refusal sentence does not outlive the draft it was about
+      renderPreview();
+    }
     askedKey = key;
     ensureLive().request(ed.draft);
   }

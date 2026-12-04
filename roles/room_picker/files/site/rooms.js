@@ -5672,6 +5672,8 @@ async function liveTransport(body, signal) {
     } catch {
       error = null;
     }
+    // A 400 without the hub's sentence is a proxy fault, not a refused draft: it can be retried.
+    if (error === null) return { status: 502, header, blob: null };
     return { status: 400, header, blob: null, error };
   }
   const blob = response.status === 200 ? await response.blob() : null;

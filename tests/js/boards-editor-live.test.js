@@ -422,6 +422,32 @@ test("an image error with nothing showing does nothing", async () => {
   assert.doesNotMatch(h.el("be-pv-note").textContent, /Live data is not available/);
 });
 
+test("a draft the hub refused is asked about again after a page-refused detour, and the old sentence goes", async () => {
+  const h = setup({ rows: CAL_ROWS });
+  await calendarDraft(h);
+  const inputs = () => h.el("be-options").querySelectorAll("input");
+  await tick(inputs()[0], false); // both calendars ticked: draft D
+  h.advance(300);
+  const n = h.calls.length;
+  h.calls[n - 1].resolve({ status: 400, header: null, error: "The hub does not like D." });
+  await flush();
+  assert.match(h.el("be-pv-note").textContent, /The hub does not like D\./);
+  await tick(inputs()[1], false);
+  await tick(inputs()[2], false); // none left: the page refuses
+  assert.match(h.el("be-pv-note").textContent, new RegExp(NO_CALENDARS.slice(0, 12)));
+  await tick(inputs()[1], true);
+  assert.doesNotMatch(h.el("be-pv-note").textContent, /does not like D|Pick at least one/);
+  await tick(inputs()[2], true); // back to D
+  h.advance(300);
+  assert.equal(h.calls.length, n + 1, "D is sent again");
+});
+
+test("rooms.js turns a 400 with no sentence into a retryable fault", () => {
+  const fn = ROOMS.slice(ROOMS.indexOf("async function liveTransport("));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  assert.match(body, /error === null\) return \{ status: 502/);
+});
+
 test("rooms.js refuses a reply that is not a PNG and passes a 400's sentence on", () => {
   const fn = ROOMS.slice(ROOMS.indexOf("async function liveTransport("));
   const body = fn.slice(0, fn.indexOf("\n}\n"));
