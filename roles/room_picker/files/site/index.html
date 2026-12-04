@@ -64,6 +64,13 @@
               </button>
             </div>
             <p id="np-airplay" class="np-airplay" hidden>Control from the phone</p>
+            <!-- The Mac is the source: shuffle, repeat and what comes next. -->
+            <div id="np-mac" class="np-mac" hidden>
+              <button id="np-shuffle" class="btn btn-ghost np-mac-btn" type="button" aria-pressed="false">Shuffle</button>
+              <button id="np-repeat" class="btn btn-ghost np-mac-btn" type="button">Repeat off</button>
+              <p id="np-upnext" class="np-upnext" hidden></p>
+              <p id="np-mac-error" class="m-error np-mac-error" role="alert" hidden></p>
+            </div>
           </div>
           <p id="np-howto" class="np-howto"></p>
         </section>
@@ -138,6 +145,14 @@
             </button>
           </div>
           <p id="md-error" class="m-error" role="alert" hidden></p>
+          <div id="md-confirm" class="m-confirm" role="group" aria-label="Play from the Mac" hidden>
+            <p id="md-confirm-text" class="m-confirm-text"></p>
+            <div class="m-confirm-actions">
+              <button id="md-confirm-play" class="btn m-act" type="button">Play</button>
+              <button id="md-confirm-cancel" class="btn btn-ghost m-act" type="button">Cancel</button>
+            </div>
+          </div>
+          <p id="md-notice" class="hint m-notice" role="status" hidden></p>
           <p id="md-hint" class="hint">Tap a song to start from there.</p>
           <div id="md-tracks" class="m-tracks"></div>
           <div id="md-albums" class="m-list" hidden></div>

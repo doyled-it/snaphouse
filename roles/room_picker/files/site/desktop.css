@@ -375,6 +375,18 @@
     height: 34px;
   }
 
+  html:not([data-panel]) .np-mac:not([hidden]) {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+    justify-content: flex-start;
+  }
+
+  html:not([data-panel]) .np-upnext,
+  html:not([data-panel]) .np-mac-error {
+    text-align: left;
+  }
+
   html:not([data-panel]) .np-airplay:not([hidden]) {
     display: block;
     grid-column: 2;

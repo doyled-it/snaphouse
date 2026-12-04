@@ -164,3 +164,42 @@ test("progressGlide: no track clears the memory", () => {
   assert.equal(r.glide, false);
   assert.equal(r.mem, null);
 });
+
+// --- The Mac as the source (P3) ---------------------------------------------
+
+const mac = (over = {}) => ({
+  online: true, updatedAt: null, playing: true, paused: false, shuffle: false, repeat: "off",
+  track: null, context: null, upNext: [], ...over,
+});
+
+test("mac transport replaces the airplay line only when macSource", async () => {
+  const { nextRepeat } = await import("../../roles/room_picker/files/site/now-model.js");
+  assert.equal(typeof nextRepeat, "function");
+  const withMac = nowView(air(), { music: mac({ shuffle: true, repeat: "all" }) });
+  assert.equal(withMac.transport, "mac");
+  assert.equal(withMac.airplayText, "");
+  assert.equal(withMac.shuffle, true);
+  assert.equal(withMac.repeat, "all");
+  // AirPlay with no Mac source is unchanged.
+  for (const music of [null, mac({ online: false }), mac({ playing: false })]) {
+    const plain = nowView(air(), { music });
+    assert.equal(plain.transport, "airplay");
+    assert.equal(plain.airplayText, "Control from the phone");
+  }
+  // Bluetooth is never the Mac.
+  assert.equal(nowView(bt(), { music: mac() }).transport, "buttons");
+});
+
+test("repeat button cycles off all one off", async () => {
+  const { nextRepeat } = await import("../../roles/room_picker/files/site/now-model.js");
+  assert.equal(nextRepeat("off"), "all");
+  assert.equal(nextRepeat("all"), "one");
+  assert.equal(nextRepeat("one"), "off");
+  assert.equal(nextRepeat("junk"), "all");
+});
+
+test("up next line hidden when the queue is empty", () => {
+  assert.equal(nowView(air(), { music: mac({ upNext: [] }) }).upNext, "");
+  const view = nowView(air(), { music: mac({ upNext: [{ kind: "album", id: "0123456789ABCDEF", label: "Invented Album" }, { kind: "album", id: "FEDCBA9876543210", label: "Later" }] }) });
+  assert.equal(view.upNext, "Invented Album");
+});

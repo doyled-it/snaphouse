@@ -76,10 +76,22 @@ def test_panel_is_not_in_the_room_list():
 def test_the_three_audio_rooms_are_unchanged():
     rooms = _render_rooms()["rooms"]
     assert rooms == [
-        {"id": "living", "label": "Living room"},
+        {"id": "living", "label": "Living room", "hub": True},
         {"id": "office", "label": "Office"},
         {"id": "bedroom", "label": "Bedroom"},
     ]
+
+
+def test_only_the_room_picker_host_is_flagged_as_the_hub_room():
+    flagged = [room["id"] for room in _render_rooms()["rooms"] if room.get("hub") is True]
+    expected = [
+        spec["host_id"]
+        for spec in HOSTS.values()
+        if "snapclient" in spec["roles"] and "room_picker" in spec["roles"]
+    ]
+    assert flagged == expected == ["living"]
+    for room in _render_rooms()["rooms"]:
+        assert set(room) <= {"id", "label", "hub"}
 
 
 # --------------------------------------------------------------------------- #

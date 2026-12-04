@@ -3924,6 +3924,68 @@ html[data-panel] #music-detail {
   color: var(--red-text);
 }
 
+.m-confirm {
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--fill);
+}
+
+.m-confirm[hidden],
+.np-mac[hidden],
+.np-mac-error[hidden] {
+  display: none;
+}
+
+.m-confirm-text {
+  margin: 0 0 10px;
+  color: var(--ink);
+}
+
+.m-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.m-notice {
+  margin: 10px 0 0;
+}
+
+/* The Mac controls under the transport: shuffle, repeat and the next item. */
+.np-mac {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.np-mac-btn {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.np-mac-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.np-upnext {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.np-mac-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+}
+
 .m-tracks {
   display: grid;
   margin-top: 6px;

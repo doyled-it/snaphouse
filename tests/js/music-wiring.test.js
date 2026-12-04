@@ -36,8 +36,8 @@ test("rooms.js builds the card only off the panel, polls status through page-tim
   assert.match(src, /const musicCard = PANEL_MODE\s*\? null\s*: createMusicCard\(/);
   assert.match(src, /timers\.add\(\(\) => musicCard\.refreshStatus\(\), MUSIC_STATUS_MS\);/);
   assert.match(src, /MUSIC_STATUS_MS = 60000/);
-  assert.match(src, /play: \(body\) => musicPost\("\/api\/music\/command", body\)/);
-  assert.match(src, /playNext: \(body\) => musicPost\("\/api\/music\/command", body\)/);
+  assert.match(src, /play: \(body\) => musicFlows\.play\(body\)/);
+  assert.match(src, /playNext: \(body\) => musicFlows\.playNext\(body\)/);
 });
 
 test("the section and its page are hidden in the markup and under the wall panel", () => {
@@ -74,4 +74,39 @@ test("the section follows the rooms and sits before the play history, with the p
   assert.ok(at('id="rooms-section"') < at('id="music-section"'));
   assert.ok(at('id="music-section"') < at('id="play-history-section"'));
   assert.ok(at('id="play-history-section"') < at('id="music-detail"'));
+});
+
+test("rooms.js finds every Mac control element once in index.html and wires the flows", () => {
+  const html = read("index.html");
+  const src = read("rooms.js");
+  for (const id of ["np-mac", "np-shuffle", "np-repeat", "np-upnext", "np-mac-error", "md-confirm", "md-confirm-text", "md-confirm-play", "md-confirm-cancel", "md-notice"]) {
+    assert.equal(html.split(`id="${id}"`).length - 1, 1, `#${id} appears once`);
+    assert.ok(src.includes(`"${id}"`), `rooms.js looks up ${id}`);
+  }
+  assert.match(src, /import \{ createMusicFlows, livingRoomIdOf \} from "\.\/music-flows\.js";/);
+  assert.match(src, /"\/music-state\.json"|music-state\.json/);
+  assert.match(src, /livingRoomId: \(\) =>/);
+  assert.match(src, /livingRoomIdOf\(state\.config\.rooms\)/);
+});
+
+test("the Mac state is polled through page-timers, fast only while a Mac track plays", () => {
+  const src = read("rooms.js");
+  assert.match(src, /MUSIC_STATE_MS = 2000/);
+  assert.match(src, /MUSIC_STATE_IDLE_EVERY = 30/);
+  assert.match(src, /timers\.add\(musicStateTick, MUSIC_STATE_MS\)/);
+  assert.match(src, /macSource\(state\.nowTrack, state\.music\)/);
+});
+
+test("the Mac copy has no banned words or dashes", () => {
+  const html = read("index.html");
+  const a = html.indexOf('id="np-mac"');
+  const b = html.indexOf('id="np-howto"');
+  const c = html.indexOf('id="md-confirm"');
+  const d = html.indexOf('id="md-hint"');
+  const copy = (html.slice(a, b) + html.slice(c, d)).replace(/<[^>]*>/g, " ");
+  assert.doesNotMatch(copy, /\b(helper|hub|index|api)\b/i);
+  for (const file of ["music-flows.js", "now-model.js"]) {
+    const text = read(file);
+    assert.ok(!text.includes("\u2014") && !text.includes("\u2013"), `${file} has a dash`);
+  }
 });
