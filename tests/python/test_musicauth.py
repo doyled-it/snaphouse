@@ -1,7 +1,8 @@
 """The helper secret file and the wrong-secret limiter (invented values only)."""
 
 import os
-import stat
+import threading
+import time
 
 import pytest
 
@@ -69,6 +70,13 @@ def test_missing_and_wrong_secret_give_same_forbidden():
     assert limiter.check(CANARY, CANARY) == "ok"
 
 
+def test_empty_secret_is_missing_and_never_counted():
+    limiter = musicauth.Limiter(Clock())
+    for _ in range(50):
+        assert limiter.check("", CANARY) == "forbidden"
+    assert limiter.check(CANARY, CANARY) == "ok"
+
+
 def test_no_secret_header_is_never_counted():
     limiter = musicauth.Limiter(Clock())
     for _ in range(50):
@@ -110,4 +118,33 @@ def test_compare_is_constant_time(monkeypatch):
 
 def test_secret_name_is_separate_from_the_feed():
     assert musicauth.SECRET_NAME == "music-secret"
-    assert stat  # imported for mode checks above
+
+
+def test_concurrent_wrong_secrets_never_exceed_the_limit(monkeypatch):
+    real = musicauth.hmac.compare_digest
+
+    def slow(a, b):
+        time.sleep(0.01)  # widen the window between the limit test and the count
+        return real(a, b)
+
+    monkeypatch.setattr(musicauth.hmac, "compare_digest", slow)
+    threads_n = 16
+    limiter = musicauth.Limiter(Clock())
+    barrier = threading.Barrier(threads_n)
+    results = []
+
+    def worker():
+        barrier.wait()
+        results.append(limiter.check(WRONG, CANARY))
+
+    threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count("forbidden") == musicauth.BAD_TRIES
+    assert results.count("limited") == threads_n - musicauth.BAD_TRIES
+
+
+def test_default_clock_is_monotonic():
+    assert musicauth.Limiter().check(WRONG, CANARY) == "forbidden"

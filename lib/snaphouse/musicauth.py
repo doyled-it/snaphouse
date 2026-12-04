@@ -10,8 +10,10 @@ import hmac
 import os
 import re
 import stat
+import threading
+import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 SECRET_NAME = "music-secret"
 SECRET_LEN = 64
@@ -48,11 +50,14 @@ class Limiter:
     """After BAD_TRIES wrong secrets inside a WINDOW_S window, refuse until the window ends.
 
     One global counter (the LAN has a handful of clients). A request with no secret at
-    all is "forbidden" and never counted, so a web page cannot lock the helper out.
+    all (None or empty) is "forbidden" and never counted, so a web page cannot lock the
+    helper out. ``now`` must be monotonic (the default is ``time.monotonic``). The server
+    is threaded, so ``check`` holds a lock for its whole body.
     """
 
-    def __init__(self, now: Callable[[], float]) -> None:
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         self._now = now
+        self._lock = threading.Lock()
         self._start: Optional[float] = None
         self._count = 0
 
@@ -60,18 +65,19 @@ class Limiter:
         if self._start is not None and self._now() - self._start >= WINDOW_S:
             self._start, self._count = None, 0
 
-    def check(self, secret_given: Optional[str], secret_real: str) -> str:
+    def check(self, secret_given: Optional[str], secret_real: str) -> Literal["ok", "forbidden", "limited"]:
         """"ok", "forbidden" (missing or wrong) or "limited" (too many wrong tries)."""
-        if secret_given is None:
+        if not secret_given:
             return "forbidden"
-        self._roll()
-        if self._count >= BAD_TRIES:
-            return "limited"
-        if isinstance(secret_given, str) and hmac.compare_digest(
-            secret_given.encode("utf-8"), secret_real.encode("utf-8")
-        ):
-            return "ok"
-        if self._start is None:
-            self._start = self._now()
-        self._count += 1
-        return "forbidden"
+        with self._lock:
+            self._roll()
+            if self._count >= BAD_TRIES:
+                return "limited"
+            if isinstance(secret_given, str) and hmac.compare_digest(
+                secret_given.encode("utf-8"), secret_real.encode("utf-8")
+            ):
+                return "ok"
+            if self._start is None:
+                self._start = self._now()
+            self._count += 1
+            return "forbidden"
