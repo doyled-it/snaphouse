@@ -38,8 +38,10 @@ location = /api/music/helper/poll {
     client_max_body_size 64k;
 }
 
-# A full index is up to 32 MB. The service reads it with its own 120 s deadline, and the
-# time to parse and store it counts against the proxy read timeout, so both sit above it.
+# A full index is up to 32 MB. nginx buffers the whole body before it opens the upstream
+# (client_body_timeout is the gap between two reads, not a total), so the service's own
+# 120 s body deadline only covers the fast loopback copy. The read timeout is the time the
+# service may take to parse and store it after that.
 location = /api/music/helper/index {
     proxy_pass http://127.0.0.1:{{ music_port }};
     proxy_set_header Host $host;

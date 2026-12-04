@@ -46,6 +46,17 @@
     group: music
     mode: "0755"
 
+- name: Create the public covers directory
+  # The unit's UMask=0077 would make the service create this 0700, and nginx (www-data)
+  # could not enter it, so every cover would answer 403. The service also chmods it.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/public/music/covers
+    state: directory
+    follow: false
+    owner: music
+    group: music
+    mode: "0755"
+
 - name: Ensure the verify.d dir exists for on-device check scripts
   ansible.builtin.file:
     path: /etc/snaphouse/verify.d

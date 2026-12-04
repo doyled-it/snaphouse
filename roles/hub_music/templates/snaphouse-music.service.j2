@@ -10,7 +10,8 @@
 # private state (the index and the helper secret) and its public output (the state
 # document and covers). It makes no outbound request at all (the Mac calls the hub),
 # so nothing here names a host. UMask 0077 keeps every file it makes private unless the
-# code sets a mode (music-state.json and the covers are set to 0644 so nginx can read them).
+# code sets a mode (music-state.json and the covers are set to 0644, and the service makes the public directory
+# and covers/ 0755, so nginx can read them despite the umask; the role also creates covers/ 0755).
 [Unit]
 Description=snaphouse music service (Apple Music index and commands)
 After=network-online.target
@@ -49,8 +50,9 @@ ProtectHostname=yes
 RestrictRealtime=yes
 ProtectProc=invisible
 ProcSubset=pid
-# A backstop for a 32 MB index upload: a runaway parse is cut off, not left to starve the hub.
-MemoryMax=256M
+# A backstop, sized for the 32 MB index cap: the body (bytes and text) plus the parsed tree
+# can reach about 384 MB, so 256M would kill the service mid-upload. A runaway is still cut off.
+MemoryMax=512M
 CPUQuota=50%
 
 [Install]

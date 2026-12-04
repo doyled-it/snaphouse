@@ -556,3 +556,21 @@ def test_seq_starts_from_wall_clock_so_a_restart_never_reuses_one(env):
     (cmd2,) = poll_once(later)[1]["commands"]
     th2.join(2)
     assert cmd2["seq"] > cmd["seq"]
+
+
+def test_public_dirs_are_world_readable_under_the_units_umask(env):
+    # The unit runs with UMask=0077; nginx (another user) must still be able to enter the
+    # public directory and its covers folder, or every cover answers 403.
+    app, _store, state, public, _clock = env
+    set_secret(state)
+    old = os.umask(0o077)
+    try:
+        os.chmod(public, 0o700)
+        assert cover_put(app, JPEG)[0] == 200
+        app.tick()
+    finally:
+        os.umask(old)
+    covers = public / "covers"
+    assert stat.S_IMODE(os.stat(covers).st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(public).st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(covers / f"{hashlib.sha1(JPEG).hexdigest()}.jpg").st_mode) == 0o644

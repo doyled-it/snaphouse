@@ -18,19 +18,29 @@ set -euo pipefail
 FILE=/var/lib/snaphouse/public/music/music-state.json
 MAX_AGE_S=180
 
+# Sets WHY to the first failing condition and returns 1, or returns 0 when all hold.
+WHY=""
 ready() {
-    systemctl is-active --quiet snaphouse-music.service || return 1
-    [ -f "${FILE}" ] || return 1
+    if ! systemctl is-active --quiet snaphouse-music.service; then
+        WHY="snaphouse-music.service is not active"
+        return 1
+    fi
+    if [ ! -f "${FILE}" ]; then
+        WHY="music-state.json is missing"
+        return 1
+    fi
     local age
     age=$(( $(date +%s) - $(stat -c %Y "${FILE}") ))
-    [ "${age}" -le "${MAX_AGE_S}" ]
+    if [ "${age}" -gt "${MAX_AGE_S}" ]; then
+        WHY="music-state.json is stale (${age} s old, limit ${MAX_AGE_S} s)"
+        return 1
+    fi
 }
 
 deadline=$(( $(date +%s) + 45 ))
 while ! ready; do
     if [ "$(date +%s)" -ge "${deadline}" ]; then
-        echo "the music state file is missing or stale, or the music service is not running" >&2
-        systemctl is-active --quiet snaphouse-music.service || echo "snaphouse-music.service is not active" >&2
+        echo "music check failed: ${WHY}" >&2
         exit 1
     fi
     sleep 2

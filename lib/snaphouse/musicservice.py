@@ -235,6 +235,15 @@ def body_cap(path: str) -> int:
     return _CAPS.get(route[0], CAP_DEFAULT) if route else CAP_DEFAULT
 
 
+def _ensure_public_dir(path: Path) -> None:
+    """Make a public directory and keep it 0755, whatever the unit's umask (0077) says.
+
+    nginx runs as another user and must be able to enter it to serve the files inside.
+    """
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o755)
+
+
 def _write_public(path: Path, data: bytes) -> None:
     """Atomic write, mode 0644 (nginx serves it, and the unit's umask is 0077)."""
     tmp = path.with_name(path.name + ".tmp")
@@ -405,7 +414,7 @@ class MusicApp:
         if not due:
             return
         try:
-            self.public_dir.mkdir(parents=True, exist_ok=True)
+            _ensure_public_dir(self.public_dir)
             _write_public(self.public_dir / "music-state.json", json.dumps(doc).encode("utf-8"))
         except OSError as exc:
             _log.error("could not write the state document error=%s", type(exc).__name__)
@@ -573,7 +582,8 @@ class MusicApp:
         if hashlib.sha1(body).hexdigest() != tail or body[:3] != b"\xff\xd8\xff":
             return _bad("That cover is not valid.")
         folder = self.public_dir / "covers"
-        folder.mkdir(parents=True, exist_ok=True)
+        _ensure_public_dir(self.public_dir)
+        _ensure_public_dir(folder)
         _write_public(folder / f"{tail}.jpg", body)
         _log.info("cover stored bytes=%d", len(body))
         return 200, {"ok": True}

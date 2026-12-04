@@ -136,12 +136,28 @@ def test_unit_is_hardened_and_writes_only_its_two_dirs():
                  "ProtectKernelLogs=yes", "ProtectClock=yes", "ProtectHostname=yes",
                  "RestrictRealtime=yes", "ProtectProc=invisible", "ProcSubset=pid",
                  "SystemCallFilter=@system-service", "RestrictNamespaces=yes",
-                 "RestrictSUIDSGID=yes", "LockPersonality=yes", "MemoryMax=256M", "CPUQuota=50%"):
+                 "RestrictSUIDSGID=yes", "LockPersonality=yes", "MemoryMax=512M", "CPUQuota=50%"):
         assert re.search(rf"^{re.escape(line)}$", unit, re.M), line
     assert re.search(rf"^ReadWritePaths={STATE_DIR} {PUBLIC_DIR}$", unit, re.M)
-    # The service makes no outbound request, so nothing names a host or a URL.
+    # The service makes no outbound request: no URL, and no IP allow or deny list that
+    # would imply a peer. The only address is the loopback bind in ExecStart.
     code = _code(unit)
-    assert "http" not in code.lower().replace("--host", "") or "127.0.0.1" in code
+    assert "://" not in code and "IPAddressAllow" not in code and "IPAddressDeny" not in code
+    assert re.findall(r"\d+\.\d+\.\d+\.\d+", code) == ["127.0.0.1"]
+
+
+def test_memory_max_leaves_room_for_the_index_cap():
+    # A 32 MB index body is held as bytes, decoded to text and parsed to Python objects.
+    # json.loads on many small objects can cost about 8 to 10 times the text, so budget
+    # the body twice (bytes and str) plus 10x for the parsed tree: 384 MB at the cap.
+    from snaphouse import musicservice
+
+    cap_mb = musicservice.CAP_INDEX / (1024 * 1024)
+    assert cap_mb == 32
+    need_mb = 2 * cap_mb + 10 * cap_mb
+    unit = _render(UNIT_TEMPLATE)
+    limit = int(re.search(r"^MemoryMax=(\d+)M$", unit, re.M).group(1))
+    assert limit >= need_mb
 
 
 # --------------------------------------------------------------------------- #
@@ -213,6 +229,15 @@ def test_role_creates_a_nologin_system_user():
     assert args["system"] is True and args["shell"] == "/usr/sbin/nologin"
     assert args["create_home"] is False
     assert _find("group", name="music")
+
+
+def test_role_creates_the_covers_directory_world_readable():
+    # UMask=0077 would make the service create covers/ 0700, and nginx would answer 403.
+    made = _find("file", path=PUBLIC_DIR + "/covers")
+    assert made
+    args = _module(made[0])[1]
+    assert args["state"] == "directory" and args["owner"] == "music" and args["group"] == "music"
+    assert args["mode"] == "0755" and args["follow"] is False
 
 
 def test_state_directory_is_0700_and_public_directory_is_0755_both_owned_by_music():
