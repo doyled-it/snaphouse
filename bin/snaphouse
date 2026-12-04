@@ -20,6 +20,7 @@ commands:
   update    fetch main, apply site.yml, and verify (self-update)
   printer   set up and check the printer reader (hub): setup | probe | forget-cert | status
   feed      set up the Claude usage feed secret (hub): setup | rotate | status
+  music     set up the Mac music helper secret (hub): setup | rotate | status
 EOF
 }
 
@@ -27,7 +28,7 @@ EOF
 # usage and exits 2 (see main).
 wired_command() {
     case "$1" in
-        pair | update | verify | status | printer | feed) return 0 ;;
+        pair | update | verify | status | printer | feed | music) return 0 ;;
         *) return 1 ;;
     esac
 }

@@ -417,4 +417,4 @@ def test_feed_is_documented_without_a_show_command():
 
 def test_the_cli_wires_feed():
     text = (REPO / "bin" / "snaphouse").read_text()
-    assert "printer | feed) return 0" in text
+    assert "printer | feed | music) return 0" in text
