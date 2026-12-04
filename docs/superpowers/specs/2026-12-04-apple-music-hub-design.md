@@ -20,7 +20,7 @@ routines use to start music on their own.
 - When the Mac is the source, the existing now-playing card's buttons control it (today an AirPlay
   source shows "Control from the phone").
 - Works for anyone on the home network with no sign-in, like the rest of the house page.
-- Pressing Play wakes the Mac mini if it is asleep.
+- When the Mac cannot be reached, the page says so plainly instead of failing quietly.
 
 ## Non-goals
 
@@ -33,7 +33,7 @@ routines use to start music on their own.
 ## Anti-goals (would make it a failure even if it works)
 
 - Opening a listening port on the Mac mini, which is also the owner's work machine.
-- Browsing that is slow or empty because the Mac is asleep or busy.
+- Browsing that is slow or empty because the Mac is off, busy or unreachable.
 - Exposing library control through the internet tunnel to people outside the house.
 - Any Apple ID credential, token or personal data leaving the Mac other than the library index and
   cover thumbnails the page needs.
@@ -48,7 +48,8 @@ routines use to start music on their own.
    new tab. The wall panel shows it from its existing Music rail. The approved mockup is kept outside
    the repo; the plan carries what the builder needs from it.
 5. Connection: the Mac calls the hub (approach 1 below).
-6. Sleep: Play wakes the Mac if it is asleep.
+6. Sleep: no wake. The Mac mini is kept awake, so there is no Wake-on-LAN. An unreachable Mac shows a
+   clear message on the page.
 7. A phone already playing: Play asks first ("A phone is playing. Play from the Mac instead?" with
    Play / Cancel); nobody is cut off by accident.
 8. Wall panel: browse only (Recent and favorites, Playlists, album pages) with a line saying search is
@@ -65,18 +66,18 @@ routines use to start music on their own.
   library index is personal data.
 - Routines: no machine-callable interface for `wake-up` and `arrive-leave` in this item. Keep the command
   path reusable; the wake-up design defines its contract.
-- Spike gates: if the spike shows Wake-on-LAN or the hidden queue cannot work on this Mac, stop and bring
-  it back to the owner with what failed before cutting either feature.
+- Spike gate: if the spike shows the hidden queue cannot work on this Mac, stop and bring it back to the
+  owner with what failed before cutting it.
 
 ## Approaches considered
 
 1. **The Mac calls the hub (chosen).** A helper on the Mac keeps an outbound connection to the hub,
    uploads a library index and cover thumbnails, reports player state, and receives commands. Nothing
    listens on the Mac. Browsing and search are served from the hub's copy, so they are fast and work
-   while the Mac sleeps; only playback needs the Mac awake. Same trust pattern as the Claude usage
+   while the Mac is off or busy; only playback needs the helper connected. Same trust pattern as the Claude usage
    feed (a shared secret known only to the hub and the Mac). Cost: a command channel on the hub.
 2. **The hub calls the Mac.** A small web service on the Mac; the hub proxies page requests to it.
-   Simpler, but opens a port on the work machine and browsing dies when the Mac sleeps. Rejected by
+   Simpler, but opens a port on the work machine and browsing dies when the Mac is unreachable. Rejected by
    the owner.
 3. **The page calls the Mac directly.** Every client would need the Mac's address, CORS and the tunnel
    break it. Rejected.
@@ -109,9 +110,9 @@ owner's login session, private config, install and uninstall scripts, stdlib or 
 - Endpoints for the page: search, recent and favorites, playlists, album and playlist detail, covers,
   and commands. Commands are allowed only from `home` (the LAN); the tunnel gets read-only or nothing,
   following the existing `home` / `tunnel` rule in `docs/cross-repo-features.md`.
-- Wake: when a command arrives and the helper is not connected, send a Wake-on-LAN packet to the Mac
-  mini, show "Waking the Mac" on the page, and run the command once the helper reconnects (give up
-  after a set time with a clear message).
+- Unreachable Mac: there is no wake. When a command arrives and the helper is not connected (or stops
+  answering), the hub refuses it at once and the page shows a clear message ("The Mac is not
+  responding" style). Nothing is queued for later, so a command never plays minutes after it was pressed.
 - Pinned playlists (favorites) are a house setting stored on the hub, edited in Settings.
 
 **Page** (snaphouse `roles/room_picker/files/site/`): the Listen tab gains the music section per the
@@ -124,10 +125,9 @@ the mockup's panel frame.
 - Mac mini (Apple silicon, macOS 26) must be logged in; Music signed in with Sync Library on.
 - macOS will ask once for Automation permission (helper controlling Music); the installer must make
   that prompt appear while the owner is at the Mac.
-- Wake-on-LAN needs "Wake for network access" on, and the hub needs the Mac's hardware address. It
-  lives only in the untracked `/etc/snaphouse/local.yml`, never in the repo (hard rule); the installer
-  finds it rather than asking the owner.
-- No new outbound access from the hub: the Mac posts to the hub, and Wake-on-LAN is a LAN broadcast.
+- The Mac mini is kept awake by the owner's setup; the feature does not wake it and does not need its
+  hardware address.
+- No new outbound access from the hub: the Mac posts to the hub.
 - The hub is a small x86 board; index size and search must stay cheap (a few thousand albums).
 - No em dashes in UI copy or docs. Icons from the page's existing icon set.
 
@@ -136,11 +136,10 @@ the mockup's panel frame.
 - Transport for commands (long poll or websocket), index format and storage on the hub, cover sizes.
 - Exact handling of the AirPlay output when Music already plays elsewhere.
 - How pinned playlists are chosen in Settings.
-- Timeouts, retry and the exact wording of the waking and error messages (owner sees them in review).
+- Timeouts, retry and the exact wording of the unreachable-Mac and error messages (owner sees them in review).
 
 ## First step
 
 A spike on the Mac before the plan is final: confirm iTunesLibrary reads the library (including added
 Apple Music albums), that AppleScript can start an album from a track, set shuffle and repeat, select
-only the "House" AirPlay device, and drive a hidden queue playlist; and that Wake-on-LAN wakes this Mac
-mini from sleep. Results go into the plan.
+only the "House" AirPlay device, and drive a hidden queue playlist. Results go into the plan.
