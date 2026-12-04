@@ -36,6 +36,17 @@ location = /api/boards/feed {
     client_max_body_size 4k;
 }
 
+# The live board preview: one exact route to its own loopback service. Same origin rule
+# (the service answers 403 to anything but "home"), a 4 KB body cap and a short read
+# timeout (a render waits at most a few seconds). The port is board_preview_port in vars/all.yml.
+location = /api/board-preview {
+    proxy_pass http://127.0.0.1:{{ board_preview_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    proxy_read_timeout 10s;
+    client_max_body_size 4k;
+}
+
 location = /board-data.json {
     if ($snaphouse_origin != home) {
         return 403;

@@ -1,0 +1,56 @@
+# snaphouse live board preview service, managed by Ansible (roles/hub_boards). Do not edit on
+# the host; change the template and let self-update roll it out.
+#
+# It draws an unsaved board draft the way the frame would, from board-data.json and
+# frame-control.json, and serves the small loopback HTTP API (127.0.0.1:{{ board_preview_port }}) nginx
+# proxies at /api/board-preview. LAN only; there is no inbound access from the internet
+# (AGENTS.md). Hub only.
+#
+# It runs as its own unprivileged user, not in the boards group, and writes nothing: there is
+# no ReadWritePaths, and it reads only two public files and the venv under /opt/snaphouse
+# (nightstand's fonts are in site-packages). Outbound is HTTPS to api.open-meteo.com only (the
+# forecast for a weather slot), enforced in the service by a host allowlist, not here. No
+# IPAddressDeny is set. UMask 0077 keeps any file it might make private.
+[Unit]
+Description=snaphouse live board preview service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=boardpreview
+Group=boardpreview
+Environment=PYTHONPATH=/opt/snaphouse/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/snaphouse/.venv/bin/python -m snaphouse.boardpreview --host 127.0.0.1 --port {{ board_preview_port }} --board-data /var/lib/snaphouse/public/boards/board-data.json --frame-control /var/lib/snaphouse/public/art/frame-control.json
+Restart=always
+RestartSec=5
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+ProtectProc=invisible
+ProcSubset=pid
+# A backstop for the renderer: a runaway draw is cut off, not left to starve the hub.
+MemoryMax=256M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target
