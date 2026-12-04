@@ -103,12 +103,12 @@ def clock_bucket(now: datetime) -> str:
 
 
 def data_version(path: Path) -> Optional[tuple]:
-    """A cheap version of a file: (mtime_ns, size), or None when it cannot be read."""
+    """A cheap version of a file: (mtime_ns, size, inode), or None when it cannot be read."""
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
 def _read_json_file(path: Path, limit: int) -> object:
@@ -297,7 +297,7 @@ def fetch_forecast_bytes(
             if len(data) > max_bytes:
                 return None
             return data
-    except (urllib.error.URLError, OSError, ValueError):
+    except Exception:  # noqa: BLE001 - any failure, HTTPException included, is "no forecast"
         return None
 
 
@@ -337,7 +337,11 @@ class PreviewService:
         renderer: Optional[Callable] = None,
         revision: Optional[str] = None,
         busy_wait_s: float = BUSY_WAIT_S,
+        monotonic: Callable[[], float] = time.monotonic,
+        forecast_deadline_s: float = FORECAST_DEADLINE_S,
     ) -> None:
+        self._monotonic = monotonic
+        self._forecast_deadline_s = forecast_deadline_s
         self._board_data_path = Path(board_data_path)
         self._frame_control_path = Path(frame_control_path)
         self._clock, self._zone = clock, zone
@@ -349,6 +353,7 @@ class PreviewService:
         self._cache = ImageCache(CACHE_SIZE)
         self._forecasts: dict = {}
         self._forecast_lock = threading.Lock()
+        self._flight = threading.Lock()
 
     def _renderer_id(self) -> str:
         if self._revision is None:
@@ -358,13 +363,33 @@ class PreviewService:
                 self._revision = "unknown"
         return self._revision
 
-    def _forecast_for(self, location: tuple, now: datetime):
-        """The decoded forecast for ``location``, cached 15 minutes; None when unavailable."""
+    def _forecast_entry(self, location: tuple) -> tuple:
+        """(decoded forecast or None, version) for ``location``. Never raises, never holds the render lock.
+
+        Held 15 minutes on success and 60 s on failure, aged on the monotonic clock. One fetch
+        at a time runs in a worker thread that this call waits on for at most the deadline; a
+        request that finds a fetch in flight uses the held entry (or none).
+        """
         with self._forecast_lock:
             held = self._forecasts.get(location)
-            if held is not None and (now - held[0]).total_seconds() < held[2]:
-                return held[1]
-        raw = self._fetch_forecast(*location)
+            if held is not None and self._monotonic() - held[0] < held[2]:
+                return self._entry_view(held)
+        if not self._flight.acquire(blocking=False):
+            return self._entry_view(held)
+        box: dict = {}
+        done = threading.Event()
+
+        def work() -> None:
+            try:
+                box["raw"] = self._fetch_forecast(*location)
+            except Exception:  # noqa: BLE001
+                box["raw"] = None
+            finally:
+                done.set()
+                self._flight.release()
+
+        threading.Thread(target=work, name="forecast-fetch", daemon=True).start()
+        raw = box.get("raw") if done.wait(self._forecast_deadline_s) else None
         decoded = None
         if isinstance(raw, (bytes, bytearray)):
             try:
@@ -372,9 +397,16 @@ class PreviewService:
             except (ValueError, RecursionError):
                 decoded = None
         ttl = FORECAST_TTL_S if decoded is not None else FORECAST_FAIL_TTL_S
+        entry = (self._monotonic(), decoded, ttl)
         with self._forecast_lock:
-            self._forecasts[location] = (now, decoded, ttl)
-        return decoded
+            self._forecasts[location] = entry
+        return self._entry_view(entry)
+
+    @staticmethod
+    def _entry_view(entry: Optional[tuple]) -> tuple:
+        if entry is None or entry[1] is None:
+            return None, "none"
+        return entry[1], entry[0]
 
     def render(self, draft: dict) -> tuple[bytes, dict]:
         """PNG bytes and the ``X-Board-Preview`` info for a cleaned draft. May raise ``Busy``."""
@@ -384,11 +416,15 @@ class PreviewService:
         location = None
         if weather_slots:
             location = _location(self._weather_location_raw())
+        forecast, forecast_version = None, "none"
+        if location is not None:
+            forecast, forecast_version = self._forecast_entry(location)
         key = (
             json.dumps(draft, sort_keys=True, separators=(",", ":")),
             data_version(self._board_data_path),
             clock_bucket(now),
             location,
+            forecast_version,
         )
         hit = self._cache.get(key)
         if hit is not None:
@@ -403,7 +439,6 @@ class PreviewService:
             board_data = _read_json_file(self._board_data_path, BOARD_DATA_MAX_BYTES)
             if not isinstance(board_data, dict):
                 board_data = None
-            forecast = self._forecast_for(location, now) if location is not None else None
             result = self._renderer(draft, board_data, forecast, now, self._zone)
             png = _png(result.image)
             states = list(result.slots)
@@ -552,9 +587,16 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _respond  # noqa: N815
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _respond  # noqa: N815
+
+    def __getattr__(self, name: str):
+        # Any other method (TRACE, CONNECT, ...) gets the same JSON 405, not an HTML 501.
+        if name.startswith("do_"):
+            return self._respond
+        raise AttributeError(name)
 
     # No request line, path, header or body is ever written to a log.
     def log_message(self, format: str, *args) -> None:  # noqa: A002

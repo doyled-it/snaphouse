@@ -13,6 +13,7 @@ import logging
 import os
 import socket
 import threading
+import time
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -34,12 +35,15 @@ LOCATION = {"name": "Testville", "latitude": 12.34, "longitude": -56.78, "timezo
 class Clock:
     def __init__(self, now):
         self.now = now
+        self.mono = 1000.0
 
     def __call__(self):
         return self.now
 
     def advance(self, **kw):
-        self.now += timedelta(**kw)
+        delta = timedelta(**kw)
+        self.now += delta
+        self.mono += delta.total_seconds()
 
 
 class Env:
@@ -51,6 +55,8 @@ class Env:
         self.forecasts = []
         self.forecast_reply = b'{"current": {}}'
         self.gate = None
+        self.fetch_gate = None
+        self.fetch_entered = threading.Event()
         self.entered = threading.Event()
 
     def renderer(self, draft, board_data, forecast, now, tz):
@@ -66,6 +72,9 @@ class Env:
 
     def fetch(self, lat, lon, tz):
         self.forecasts.append((lat, lon, tz))
+        self.fetch_entered.set()
+        if self.fetch_gate is not None:
+            self.fetch_gate.wait(10)
         return self.forecast_reply
 
     def service(self, **kw):
@@ -78,6 +87,7 @@ class Env:
             fetch_forecast=self.fetch,
             renderer=self.renderer,
             revision="abc123def456",
+            monotonic=lambda: self.clock.mono,
             **kw,
         )
 
@@ -662,3 +672,167 @@ def test_server_cuts_a_slow_body_at_the_deadline(env, monkeypatch):
 
 def test_house_zone_falls_back_to_utc(tmp_path):
     assert boardpreview.house_zone(tmp_path / "missing") is timezone.utc
+
+
+# ---- fix round 1 ----
+
+
+def weather_post(app, **kw):
+    return post(app, draft(s0="weather"), **kw)
+
+
+def slots_of(reply):
+    return json.loads(reply[1]["X-Board-Preview"])["slots"]
+
+
+def test_http_exception_in_the_fetch_is_a_stale_tile_not_a_500(env):
+    env.write_location()
+    opener = Opener(exc=http.client.IncompleteRead(b"ab"))
+    env.fetch = lambda lat, lon, tz: boardpreview.fetch_forecast_bytes(GOOD, opener)
+    app = env.app()
+    reply = weather_post(app)
+    assert reply[0] == 200
+    assert slots_of(reply)[0] == "stale"
+    weather_post(app)
+    assert len(opener.calls) == 1
+
+
+@pytest.mark.parametrize("exc", [http.client.LineTooLong("x"), http.client.BadStatusLine("x"), RuntimeError("x")])
+def test_fetch_forecast_bytes_never_raises(exc):
+    assert boardpreview.fetch_forecast_bytes(GOOD, Opener(exc=exc)) is None
+
+
+def test_a_fetcher_that_raises_is_a_stale_tile(env):
+    env.write_location()
+
+    def boom(lat, lon, tz):
+        raise http.client.IncompleteRead(b"")
+
+    env.fetch = boom
+    assert weather_post(env.app())[0] == 200
+
+
+def test_a_blocked_forecast_never_blocks_other_drafts(env):
+    env.write_location()
+    env.fetch_gate = threading.Event()
+    app = env.app(forecast_deadline_s=0.3)
+    out = {}
+    thread = threading.Thread(target=lambda: out.setdefault("weather", weather_post(app)))
+    thread.start()
+    try:
+        assert env.fetch_entered.wait(2)
+        other = post(app, draft(s0="time"))
+        assert other[0] == 200
+        thread.join(3)
+        assert out["weather"][0] == 200
+        assert slots_of(out["weather"])[0] == "stale"
+    finally:
+        env.fetch_gate.set()
+        thread.join(3)
+
+
+def test_only_one_forecast_fetch_is_in_flight(env):
+    env.write_location()
+    env.fetch_gate = threading.Event()
+    app = env.app(forecast_deadline_s=0.3)
+    first = threading.Thread(target=lambda: weather_post(app))
+    first.start()
+    try:
+        assert env.fetch_entered.wait(2)
+        second = post(app, draft(s1="weather"))
+        assert second[0] == 200 and slots_of(second)[1] == "stale"
+        assert len(env.forecasts) == 1
+    finally:
+        env.fetch_gate.set()
+        first.join(3)
+
+
+def test_a_drip_feed_forecast_answers_at_the_deadline(env):
+    env.write_location()
+    release = threading.Event()
+
+    class Slow:
+        def open(self, request, timeout=None):
+            release.wait(10)
+            raise OSError()
+
+    env.fetch = lambda lat, lon, tz: boardpreview.fetch_forecast_bytes(GOOD, Slow())
+    app = env.app(forecast_deadline_s=0.2)
+    began = time.monotonic()
+    try:
+        reply = weather_post(app)
+        assert time.monotonic() - began < 2
+        assert reply[0] == 200 and slots_of(reply)[0] == "stale"
+    finally:
+        release.set()
+
+
+def test_recovery_after_the_failure_ttl_renders_a_new_picture(env):
+    env.write_location()
+    env.forecast_reply = None
+    app = env.app()
+    first = weather_post(app)
+    assert slots_of(first)[0] == "stale"
+    env.forecast_reply = b'{"current": {}}'
+    env.clock.advance(minutes=1, seconds=5)
+    second = weather_post(app)
+    assert len(env.forecasts) == 2
+    assert len(env.renders) == 2
+    assert slots_of(second)[0] == "live"
+    assert second[2] != first[2]
+
+
+def test_a_forecast_refresh_mid_bucket_changes_the_key(env):
+    env.write_location()
+    app = env.app()
+    weather_post(app)
+    env.clock.advance(minutes=1)
+    weather_post(app)
+    assert len(env.renders) == 1
+    env.clock.mono += 15 * 60
+    weather_post(app)
+    assert len(env.forecasts) == 2
+    assert len(env.renders) == 2
+
+
+def test_a_wall_clock_step_back_still_expires_a_failure_in_60_seconds(env):
+    env.write_location()
+    env.forecast_reply = None
+    app = env.app()
+    weather_post(app)
+    env.clock.now -= timedelta(hours=1)
+    env.clock.mono += 61
+    env.forecast_reply = b'{"current": {}}'
+    reply = weather_post(app)
+    assert len(env.forecasts) == 2
+    assert slots_of(reply)[0] == "live"
+
+
+@pytest.mark.parametrize("method", ["HEAD", "OPTIONS", "TRACE"])
+def test_other_methods_get_json_405_with_allow_post(server, method):
+    conn = http.client.HTTPConnection("127.0.0.1", server, timeout=5)
+    conn.request(method, "/api/board-preview", headers=HOME)
+    resp = conn.getresponse()
+    body = resp.read()
+    assert resp.status == 405
+    assert resp.getheader("Allow") == "POST"
+    assert resp.getheader("Content-Type") == "application/json"
+    if method == "HEAD":
+        assert body == b""
+    else:
+        assert "error" in json.loads(body)
+    conn.close()
+
+
+def test_data_version_changes_for_two_equal_size_atomic_replacements(tmp_path):
+    target = tmp_path / "board-data.json"
+    target.write_text('{"a": 1}')
+    fixed = (1_700_000_000_000_000_000, 1_700_000_000_000_000_000)
+    os.utime(target, ns=fixed)
+    os.link(target, tmp_path / "keep")  # keeps the old inode alive so it cannot be reused
+    before = boardpreview.data_version(target)
+    staged = tmp_path / "board-data.json.tmp"
+    staged.write_text('{"a": 2}')
+    os.utime(staged, ns=fixed)
+    os.replace(staged, target)
+    assert boardpreview.data_version(target) != before
