@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The Mac feed: read the owner's Claude usage limits from gantry and post them to the hub.
+"""The Mac feed: read the owner's Claude usage limits (Orca first, gantry as the fallback) and post them to the hub.
 
 Runs on the owner's Mac every 2 minutes under launchd (see README.md). Standard library
 only, Python 3.9 or newer, so the system Python is enough.
 
-Flow, once per run: read the private config, ask gantry for ``usage.limits`` (read only,
+Flow, once per run: read the private config, ask Orca's CLI for the Claude limits it already
+holds, and only when that gives nothing fresh ask gantry for ``usage.limits`` (read only,
 an addon token with scope ``usage:read``), map the Claude buckets onto the hub's pinned
 schema, and ``POST /api/boards/feed`` with the shared secret. When gantry gives nothing
 usable three runs in a row, post ``{"claude": null}`` once per run until it recovers;
@@ -34,6 +35,7 @@ import re
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -66,6 +68,15 @@ FAILURES_MAX = 1000
 FEED_PATH = "/api/boards/feed"
 GANTRY_PATH = "/api/actions/usage.limits"
 FEED_HEADER = "X-Snaphouse-Feed"
+
+#: Orca's CLI by absolute path (launchd has a bare PATH). Its reply also lists accounts and
+#: emails; only ``result.rateLimits.claude`` is ever read, and no other text is kept or logged.
+ORCA_BIN = "/Applications/Orca.app/Contents/Resources/bin/orca"
+ORCA_CAP = 1024 * 1024
+ORCA_MAX_AGE_S = 15 * 60
+ORCA_MAX_AHEAD_S = 2 * 60
+#: Orca window key -> (hub id, hub label).
+ORCA_WINDOWS = (("session", "five_hour", "5 hours"), ("weekly", "weekly", "Week"))
 
 #: gantry bucket id -> (hub id, hub label), in the order the hub shows them.
 BUCKETS = (("five_hour", "five_hour", "5 hours"), ("seven_day", "weekly", "Week"))
@@ -100,6 +111,14 @@ class TransportError(Exception):
         self.kind = kind
 
 
+class OrcaError(Exception):
+    """Orca gave nothing usable. ``code`` is a fixed short word, never a value."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 class StatusError(Exception):
     def __init__(self, status: int) -> None:
         super().__init__(str(status))
@@ -125,11 +144,14 @@ class Deps:
 
     home: Path = field(default_factory=Path.home)
     http: Optional[Callable[..., Tuple[int, bytes]]] = None
+    orca: Optional[Callable[[], bytes]] = None
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # noqa: E731
 
     def __post_init__(self) -> None:
         if self.http is None:
             self.http = default_http
+        if self.orca is None:
+            self.orca = default_orca
 
 
 # --------------------------------------------------------------------------- #
@@ -497,6 +519,78 @@ def to_document(reply: Any) -> Dict[str, Any]:
     return {"claude": {"limits": limits}}
 
 
+def default_orca() -> bytes:
+    """Run ``orca account list --json`` and return its stdout. Raises OrcaError with a fixed code."""
+    try:
+        done = subprocess.run([ORCA_BIN, "account", "list", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        raise OrcaError("timeout") from None
+    except OSError:
+        raise OrcaError("missing") from None
+    if done.returncode != 0:
+        raise OrcaError("exit")
+    if len(done.stdout) > ORCA_CAP:
+        raise OrcaError("toobig")
+    return done.stdout
+
+
+def _orca_when(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise DataError("when")
+    try:
+        aware = datetime.fromtimestamp(int(value // 1000), tz=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        raise DataError("when") from None
+    if not WHEN_MIN <= aware < WHEN_MAX:
+        raise DataError("when")
+    return aware.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def orca_document(reply: Any, now: datetime) -> Dict[str, Any]:
+    """Map Orca's parsed reply onto ``{"claude": {"limits": [...]}}``, or raise OrcaError(code).
+
+    Reads only ``result.rateLimits.claude``: status ``ok``, ``updatedAt`` (epoch ms) no older than
+    15 minutes and not more than 2 minutes ahead, then ``session`` and ``weekly``. A window with a
+    bad percent or reset is dropped and its sibling still posts. Everything else is ignored.
+    """
+    result = reply.get("result") if isinstance(reply, dict) else None
+    limits = result.get("rateLimits") if isinstance(result, dict) else None
+    claude = limits.get("claude") if isinstance(limits, dict) else None
+    if not isinstance(claude, dict):
+        raise OrcaError("json")
+    if claude.get("status") != "ok":
+        raise OrcaError("status")
+    updated = claude.get("updatedAt")
+    if isinstance(updated, bool) or not isinstance(updated, (int, float)) or not math.isfinite(updated):
+        raise OrcaError("stale")
+    age_s = now.timestamp() - updated / 1000.0
+    if age_s > ORCA_MAX_AGE_S or age_s < -ORCA_MAX_AHEAD_S:
+        raise OrcaError("stale")
+    found = []
+    for source, ident, label in ORCA_WINDOWS:
+        window = claude.get(source)
+        if not isinstance(window, dict):
+            continue
+        try:
+            found.append({"id": ident, "label": label, "percent": _percent(window.get("usedPercent")),
+                          "resets_at": _orca_when(window.get("resetsAt"))})
+        except DataError:
+            continue
+    if not found:
+        raise OrcaError("empty")
+    return {"claude": {"limits": found}}
+
+
+def read_orca(deps: Deps) -> Dict[str, Any]:
+    raw = deps.orca()
+    try:
+        reply = parse_json(raw)
+    except DataError:
+        raise OrcaError("json") from None
+    return orca_document(reply, deps.now())
+
+
 # --------------------------------------------------------------------------- #
 # Hub
 # --------------------------------------------------------------------------- #
@@ -550,17 +644,26 @@ def _run(deps: Deps) -> str:
 
     document: Optional[Dict[str, Any]] = None
     try:
-        reply = fetch_limits(config, deps)
-        document = to_document(reply)
-        log(deps, "gantry status=200 limits=%d" % len(document["claude"]["limits"]))
-    except StatusError as exc:
-        log(deps, "gantry status=%d" % exc.status)
-    except TransportError as exc:
-        log(deps, "gantry kind=%s" % exc.kind)
-    except DataError:
-        log(deps, "gantry data=unusable")
-    except Exception as exc:  # noqa: BLE001 - class name only
-        log(deps, "gantry kind=%s" % type(exc).__name__)
+        document = read_orca(deps)
+        log(deps, "orca ok limits=%d" % len(document["claude"]["limits"]))
+    except OrcaError as exc:
+        log(deps, "orca problem=%s" % exc.code)
+    except Exception:  # noqa: BLE001 - never a value
+        log(deps, "orca problem=error")
+
+    if document is None:
+        try:
+            reply = fetch_limits(config, deps)
+            document = to_document(reply)
+            log(deps, "gantry status=200 limits=%d" % len(document["claude"]["limits"]))
+        except StatusError as exc:
+            log(deps, "gantry status=%d" % exc.status)
+        except TransportError as exc:
+            log(deps, "gantry kind=%s" % exc.kind)
+        except DataError:
+            log(deps, "gantry data=unusable")
+        except Exception as exc:  # noqa: BLE001 - class name only
+            log(deps, "gantry kind=%s" % type(exc).__name__)
 
     if document is not None:
         _remember(directory, 0, deps)
