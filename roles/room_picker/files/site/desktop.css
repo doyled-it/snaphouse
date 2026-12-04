@@ -176,20 +176,6 @@
     html:not([data-panel]) #screen-listen > #play-history-section {
       max-height: none;
     }
-
-    html:not([data-panel]):has(#screen-listen:not([hidden])):has(#music-section:not([hidden])) body {
-      height: auto;
-      display: block;
-      overflow: visible;
-    }
-
-    html:not([data-panel]):has(#screen-listen:not([hidden])):has(#music-section:not([hidden])) body > main {
-      display: block;
-    }
-
-    html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) {
-      grid-template-rows: auto auto minmax(460px, auto) auto;
-    }
   }
 
   html:not([data-panel]) #screen-listen > * {
@@ -728,31 +714,47 @@
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   }
 
-  /* Music on Listen: the left column, under the mixer. With it showing, the page scrolls
-     (the mixer keeps its height) instead of fitting one viewport. */
+  /* Music on Listen: the right column, in the row beside the hero and exactly as tall as
+     it, so no row of the Home grid changes size. It scrolls inside itself, the search field
+     stays pinned, and Play history keeps the row beside the mixer. */
   html:not([data-panel]) #music-section {
-    grid-column: 1;
-    grid-row: 4;
+    grid-column: 2;
+    grid-row: 2;
+    align-self: stretch;
+    box-sizing: border-box;
+    height: calc(var(--art) + 2 * var(--pad));
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     margin-top: 20px;
-    padding: 20px 24px;
+    padding: 16px 20px;
   }
 
-  html:not([data-panel]) #music-detail {
-    grid-column: 1 / -1;
-    grid-row: 2 / span 3;
+  html:not([data-panel]) #screen-listen:has(#home-strip[hidden]) > #music-section {
     margin-top: 0;
-    padding: 24px 28px;
-    max-width: 760px;
-  }
-
-  html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) {
-    grid-template-rows: auto auto minmax(460px, auto) auto;
   }
 
   html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) > #play-history-section {
+    grid-row: 3;
+  }
+
+  html:not([data-panel]) .music-search {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: var(--ground);
+  }
+
+  /* An open album, playlist or artist: the whole Home frame, scrolling inside it. */
+  html:not([data-panel]) #music-detail {
+    grid-column: 1 / -1;
     grid-row: 2 / span 2;
-    align-self: start;
-    max-height: 700px;
+    margin-top: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 24px 28px;
+    max-width: 760px;
   }
 
   html:not([data-panel]) .m-car {

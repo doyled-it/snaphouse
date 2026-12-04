@@ -56,3 +56,22 @@ test("Home: slider orientation follows the desktop state, and the strip is hidde
   const style = readFileSync(new URL("style.css", site), "utf8");
   assert.match(style, /\.home-strip,[^{]*\{\s*display:\s*none;/);
 });
+
+test("Music on desktop Home: its own scroll region in the right column, no body or main override", () => {
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), decl: m[2] }));
+  const music = blocks.filter((b) => b.sel.includes("music"));
+  assert.ok(music.length > 0);
+  for (const b of music) {
+    assert.doesNotMatch(b.sel, /\b(body|main)\b/, b.sel);
+    assert.doesNotMatch(b.decl, /minmax\(460px/, b.sel);
+  }
+  const section = blocks.find((b) => /#music-section$/.test(b.sel));
+  assert.match(section.decl, /grid-column:\s*2/);
+  assert.match(section.decl, /min-height:\s*0/);
+  assert.match(section.decl, /overflow-y:\s*auto/);
+  const detail = blocks.find((b) => /#music-detail$/.test(b.sel));
+  assert.match(detail.decl, /min-height:\s*0/);
+  assert.match(detail.decl, /overflow-y:\s*auto/);
+  assert.ok(blocks.some((b) => /music-search/.test(b.sel) && /position:\s*sticky/.test(b.decl)));
+});

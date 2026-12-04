@@ -116,6 +116,7 @@ export function createMusicCard(deps) {
   let browseFailed = false;
   let view = { kind: "home", id: null };
   let detailOpen = false;
+  let drawnKey = null;
   let detailToken = 0;
   let searchToken = 0;
   let searchTimer = null;
@@ -372,10 +373,13 @@ export function createMusicCard(deps) {
     q.hint.hidden = false;
     q.artistAlbums.hidden = true;
     q.tracks.hidden = false;
-    patchKeyed(q.tracks, data.tracks, {
-      key: (t) => t.id,
-      sig: (t) => JSON.stringify([t.n, t.title, t.artist, t.seconds]),
-      create: (t) => trackNode(kind, data.id, t),
+    // A row belongs to one container and one position: a node can never be reused for
+    // another page, and a song twice in one playlist keeps both rows.
+    const rows = data.tracks.map((t, index) => ({ t, index }));
+    patchKeyed(q.tracks, rows, {
+      key: (r) => `${kind}:${data.id}:${r.index}:${r.t.id}`,
+      sig: (r) => JSON.stringify([r.t.n, r.t.title, r.t.artist, r.t.seconds]),
+      create: (r) => trackNode(kind, data.id, r.t),
     });
   }
 
@@ -406,12 +410,24 @@ export function createMusicCard(deps) {
     drawDetail(kind, data);
   }
 
+  // Nothing of the previous page stays on screen while a new one loads.
+  function clearDetail() {
+    q.title.textContent = "";
+    q.sub.textContent = "";
+    setCover(null);
+    q.missing.hidden = true;
+    q.head.hidden = false;
+    patchKeyed(q.tracks, [], { key: () => "", sig: () => "", create: () => null });
+    patchItems(q.artistAlbums, [], makeRow);
+  }
+
   function applyView() {
     const wantDetail = visible && view.kind !== "home";
     if (!wantDetail) {
       q.detail.hidden = true;
       if (detailOpen) {
         detailOpen = false;
+        drawnKey = null;
         detailToken += 1;
         if (savedScroll !== null && restoreScroll) host.scrollTo(savedScroll);
         savedScroll = null;
@@ -424,6 +440,11 @@ export function createMusicCard(deps) {
     }
     q.detail.hidden = false;
     q.back.hidden = false;
+    const key = `${view.kind}:${view.id}`;
+    if (drawnKey !== key) {
+      clearDetail();
+      drawnKey = key;
+    }
     showError("");
     return loadDetail();
   }
@@ -460,9 +481,12 @@ export function createMusicCard(deps) {
     let status = null;
     try {
       const reply = await get("/api/music/status");
+      // A failed read (no answer, a server error) says nothing about the library: keep
+      // what is showing. Only a refusal, a missing route or an unusable body hides it.
+      if (reply.status !== 200 && reply.status !== 403 && reply.status !== 404) return;
       if (reply.status === 200) status = parseStatus(reply.text);
     } catch (_) {
-      status = null;
+      return;
     }
     if (!musicVisible(status)) {
       setVisible(false);

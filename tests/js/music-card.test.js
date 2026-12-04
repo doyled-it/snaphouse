@@ -297,3 +297,56 @@ test("going back to the home view restores the scroll the tap started from", asy
   assert.equal(scrolls.at(-1), 240);
   assert.equal(doc.getElementById("music-detail").hidden, true);
 });
+
+test("a surviving track row never sends another container's id", async () => {
+  const P2 = "FFFFFFFFFFFFFFF2";
+  const { doc, card, plays } = setup({
+    [`/api/music/albums/${A1}`]: ok(ALBUM_DOC),
+    [`/api/music/playlists/${P2}`]: ok({ ...ALBUM_DOC, id: P2, title: "Mixed" }),
+  });
+  await card.refreshStatus();
+  await card.show({ kind: "album", id: A1 });
+  await flush();
+  await card.show({ kind: "home", id: null });
+  await card.show({ kind: "playlist", id: P2 });
+  await flush();
+  await doc.getElementById("md-tracks").children[0].click();
+  assert.deepEqual(plays, [{ action: "play", kind: "playlist", id: P2, track: "00000000000000A1" }]);
+});
+
+test("opening another page clears the old title and tracks before the reply lands", async () => {
+  const slow = deferred();
+  const { doc, card } = setup({ [`/api/music/albums/${A1}`]: ok(ALBUM_DOC), [`/api/music/playlists/${P1}`]: () => slow.promise });
+  await card.refreshStatus();
+  await card.show({ kind: "album", id: A1 });
+  await flush();
+  const pending = card.show({ kind: "playlist", id: P1 });
+  assert.equal(doc.getElementById("md-tracks").children.length, 0);
+  assert.equal(doc.getElementById("md-title").textContent, "");
+  slow.resolve(ok({ ...ALBUM_DOC, id: P1, title: "Sunday Kitchen" }));
+  await pending;
+});
+
+test("a song twice in one playlist keeps both rows", async () => {
+  const dup = { ...ALBUM_DOC, id: P1, tracks: [ALBUM_DOC.tracks[0], ALBUM_DOC.tracks[1], { ...ALBUM_DOC.tracks[0], n: 3 }, { ...ALBUM_DOC.tracks[0], n: 4 }] };
+  const { doc, card } = setup({ [`/api/music/playlists/${P1}`]: ok(dup) });
+  await card.refreshStatus();
+  await card.show({ kind: "playlist", id: P1 });
+  await flush();
+  assert.equal(doc.getElementById("md-tracks").children.length, 4);
+});
+
+test("a failed status read keeps the section and the open page", async () => {
+  for (const bad of [{ status: 0, text: "" }, { status: 502, text: "" }, () => { throw new Error("net"); }]) {
+    const { doc, card, table } = setup({ [`/api/music/albums/${A1}`]: ok(ALBUM_DOC) });
+    await card.refreshStatus();
+    await card.show({ kind: "album", id: A1 });
+    await flush();
+    table["/api/music/status"] = bad;
+    await card.refreshStatus();
+    await flush();
+    assert.equal(card.visible(), true);
+    assert.equal(doc.getElementById("music-section").hidden, false);
+    assert.equal(doc.getElementById("music-detail").hidden, false);
+  }
+});
