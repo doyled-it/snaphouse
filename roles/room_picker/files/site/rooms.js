@@ -112,6 +112,7 @@ import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, 
 import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, musicView, resolveScreen, visibleTabs } from "./nav-model.js";
 import { createLitterCard } from "./litter-card.js";
 import { createMusicCard } from "./music-card.js";
+import { createMusicSettings } from "./music-settings.js";
 import { createMusicFlows, livingRoomIdOf } from "./music-flows.js";
 import { macSource, parseMusicState } from "./music-model.js";
 import { nowView as nowTrackView } from "./now-model.js";
@@ -616,6 +617,9 @@ async function start() {
   wireClimate();
   wireGarage();
   litterCard.wire();
+  if (musicSettings) {
+    musicSettings.wire();
+  }
   if (musicCard) {
     musicCard.wire();
   }
@@ -675,6 +679,7 @@ async function start() {
     timers.add(() => musicCard.refreshStatus(), MUSIC_STATUS_MS);
   }
   timers.add(refreshCalendars, FEED_POLL_MS);
+  timers.add(refreshMusicPins, FEED_POLL_MS);
   timers.start();
 
   // The URL hash is the screen and the chosen frame: Back, forward, and a shared
@@ -797,6 +802,7 @@ function showScreen(name) {
   }
   if (screen === "settings" && changed) {
     refreshCalendars();
+    refreshMusicPins();
   }
 }
 
@@ -5752,6 +5758,10 @@ const musicCard = PANEL_MODE
           const changed = state.musicVisible !== shown || !state.musicProbed;
           state.musicVisible = shown;
           state.musicProbed = true;
+          if (musicSettings) {
+            musicSettings.setAvailable(shown);
+            refreshMusicPins();
+          }
           if (changed) {
             applyHash();
           }
@@ -5760,6 +5770,25 @@ const musicCard = PANEL_MODE
       timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
       now: () => Date.now(),
     });
+
+// Settings > Favorite playlists (phone and desktop only). It shows while the music section
+// does, and a saved change reloads the favorites row on Listen.
+const musicSettings = PANEL_MODE
+  ? null
+  : createMusicSettings({
+      document,
+      get: musicGet,
+      post: musicPost,
+      onChanged: () => musicCard.reloadBrowse(),
+      timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
+    });
+
+function refreshMusicPins() {
+  if (PANEL_MODE || state.screen !== "settings") {
+    return;
+  }
+  musicSettings.refresh();
+}
 
 const musicFlows = createMusicFlows({
   post: musicPost,

@@ -979,6 +979,18 @@
           </div>
         </section>
 
+        <!-- Favorite playlists: which playlists show as favorites on Listen. Shown only while
+             the music section is. -->
+        <section id="music-pins" class="section panel bd" aria-labelledby="mp-h" hidden>
+          <h2 id="mp-h" class="bd-title">Favorite playlists</h2>
+          <p class="settings-note">Pinned playlists show first on Listen. You can pin up to 12.</p>
+          <p id="mp-count" class="settings-note"></p>
+          <ul id="mp-list" class="bd-sched"></ul>
+          <p id="mp-empty" class="settings-note" hidden>No playlists yet.</p>
+          <span id="mp-status" class="save-status" role="status"></span>
+          <p id="mp-error" class="fs-error" role="alert" hidden></p>
+        </section>
+
         <section id="feed-status" class="section panel bd" aria-labelledby="fd-h" hidden>
           <h2 id="fd-h" class="bd-title">Claude usage</h2>
           <p id="fd-line" class="bd-status" role="status"></p>

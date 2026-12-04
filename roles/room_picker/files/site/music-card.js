@@ -514,6 +514,8 @@ export function createMusicCard(deps) {
   return {
     wire,
     refreshStatus,
+    // Read the favorites and recent rows again (after the favorites change in Settings).
+    reloadBrowse: () => (visible ? loadBrowse() : Promise.resolve()),
     show,
     visible: () => visible,
   };
