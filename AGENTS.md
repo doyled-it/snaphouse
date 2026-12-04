@@ -1491,6 +1491,29 @@ in 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7 or fe80::/10 (`lan_address_
 - **Verify.** `board_data.sh` also checks, when `printer.json` exists, that the files are private and the
   document carries a printer block. It never checks the block's age: a quiet printer must not fail an update.
 
+## Music from the Mac
+
+Apple Music from the house page (design: `docs/superpowers/specs/2026-12-04-apple-music-hub-design.md`, contract in
+`docs/cross-repo-features.md`, "Music (hub service and Mac helper)"). Hard rules for anyone changing it:
+
+- **Home only.** Every music route and file is `home` origin only, reads included; the tunnel never reaches the library.
+  The index is personal data: no title, artist or playlist name in a log, an error body, a test fixture or a report (tests
+  use invented titles).
+- **The Mac calls the hub.** Nothing listens on the Mac mini (it is also the owner's work machine). The helper uploads an
+  index and covers, long-polls for commands (25 s) and reports state. No new outbound access from the hub.
+- **No wake, no queueing for later.** The Mac is kept awake. When the helper is not polling the hub refuses a command at
+  once ("The Mac is not responding."); a command never plays minutes after it was pressed.
+- **No playlist in the owner's library.** The helper keeps the Play next queue itself and starts the next item when the
+  current one ends (never while repeat is on).
+- **Helper identity.** A small signed Swift host with its own bundle id is the launchd program and spawns the stdlib Python
+  helper; macOS grants Media Library and Automation to that identity only. It is rebuilt only when its source changes.
+  Scripts sent to Music are built from validated 16 hex character ids, never from titles.
+- **Secret.** Separate from the Claude feed secret, created and rotated with `snaphouse music setup | rotate | status`,
+  shown once on a terminal, compared in constant time, with a wrong-secret limit. Never run the Mac installer from an agent
+  session.
+- **Page rules** live in `music-model.js` (pure); `music-card.js` only draws. The page asks first when a phone is playing
+  and turns on the living room when every room is off; the hub decides neither.
+
 ## Tooling
 
 - Python: `uv run pytest tests/python`. Dev deps (pytest, pyyaml) are in
