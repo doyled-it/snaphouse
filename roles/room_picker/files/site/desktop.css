@@ -716,6 +716,11 @@
     grid-row: 6;
   }
 
+  /* Settings: the favorite playlists in the right column, in the first free cell. */
+  html:not([data-panel]) #music-pins {
+    grid-column: 2;
+  }
+
   /* Gallery: the grid fills the width with larger tiles. */
   html:not([data-panel]) #library .grid {
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));

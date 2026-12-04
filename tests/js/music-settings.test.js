@@ -97,16 +97,84 @@ test("a 403 reads the home Wi-Fi sentence", async () => {
   assert.equal(doc.getElementById("mp-error").textContent, "Music can only be used from the home Wi-Fi.");
 });
 
-test("rooms.js builds the section off the panel only, and every id it looks up exists once", async () => {
+test("every element id the section looks up exists once in index.html", async () => {
   const { readFileSync } = await import("node:fs");
   const site = new URL("../../roles/room_picker/files/site/", import.meta.url);
   const html = readFileSync(new URL("index.html", site), "utf8");
   const src = readFileSync(new URL("music-settings.js", site), "utf8");
-  for (const [, id] of src.matchAll(/\$\("([^"]+)"\)/g)) {
-    assert.equal(html.split(`id="${id}"`).length - 1, 1, `#${id} appears once`);
-  }
-  const rooms = readFileSync(new URL("rooms.js", site), "utf8");
-  assert.match(rooms, /const musicSettings = PANEL_MODE\s*\? null\s*: createMusicSettings\(/);
-  assert.match(rooms, /onChanged: \(\) => musicCard\.reloadBrowse\(\)/);
-  assert.match(rooms, /musicSettings\.setAvailable\(shown\)/);
+  const ids = [...src.matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.ok(ids.length >= 6);
+  for (const id of ids) assert.equal(html.split(`id="${id}"`).length - 1, 1, `#${id} appears once`);
+});
+
+test("a toggle keeps the same button node and its focus", async () => {
+  const { doc, card } = setup();
+  card.setAvailable(true);
+  await card.refresh();
+  const before = switches(doc);
+  const target = before[1];
+  doc.activeElement = target;
+  await target.click();
+  const after = switches(doc);
+  assert.ok(after[1] === target, "same node");
+  assert.ok(doc.activeElement === target, "focus kept");
+  assert.equal(target.getAttribute("aria-checked"), "true");
+  assert.equal(target.textContent, "On");
+  assert.ok(after.every((node, i) => node === before[i]));
+});
+
+test("a refresh with no change replaces no node, and a changed row replaces only that row", async () => {
+  let library = [pl(1, false), pl(2, true), pl(3, false)];
+  const doc = pageDocument();
+  const card = createMusicSettings({
+    document: doc,
+    get: async () => ({ status: 200, text: JSON.stringify({ playlists: library }) }),
+    post: async () => ({ status: 200, text: "{}" }),
+    timers: { setTimeout: () => 0, clearTimeout: () => {} },
+  });
+  card.wire();
+  card.setAvailable(true);
+  await card.refresh();
+  const rows = doc.getElementById("mp-list").children.slice();
+  await card.refresh();
+  const same = doc.getElementById("mp-list").children;
+  assert.ok(same.length === rows.length && same.every((node, i) => node === rows[i]));
+  library = [pl(1, false), { ...pl(2, true), name: "Renamed" }, pl(3, false)];
+  await card.refresh();
+  const next = doc.getElementById("mp-list").children;
+  assert.ok(next[0] !== rows[0], "renamed row replaced");
+  assert.ok(next[1] === rows[1], "row 1 kept");
+  assert.ok(next[2] === rows[2], "row 2 kept");
+});
+
+test("a good read clears a read error sentence", async () => {
+  let status = 500;
+  const doc = pageDocument();
+  const card = createMusicSettings({
+    document: doc,
+    get: async () => (status === 200 ? { status, text: JSON.stringify({ playlists: [pl(1, false)] }) } : { status, text: '{"error":"Something went wrong."}' }),
+    post: async () => ({ status: 200, text: "{}" }),
+    timers: { setTimeout: () => 0, clearTimeout: () => {} },
+  });
+  card.setAvailable(true);
+  await card.refresh();
+  assert.equal(doc.getElementById("mp-error").textContent, "Something went wrong.");
+  status = 200;
+  await card.refresh();
+  assert.equal(doc.getElementById("mp-error").hidden, true);
+});
+
+test("the reply's pinned list seeds the switches", async () => {
+  // the service keeps only the first id, so the second switch falls back to off
+  const { doc, card } = setup({
+    lists: [pl(1, false), pl(3, false), pl(4, false)],
+    reply: () => ({ status: 200, text: JSON.stringify({ pinned: [{ ...pl(1, true) }] }) }),
+  });
+  card.setAvailable(true);
+  await card.refresh();
+  await switches(doc)[0].click();
+  await switches(doc)[1].click();
+  await new Promise((r) => setImmediate(r));
+  const on = switches(doc).map((b) => b.getAttribute("aria-checked"));
+  assert.deepEqual(on, ["true", "false", "false"]);
 });

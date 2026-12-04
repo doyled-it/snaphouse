@@ -4114,3 +4114,11 @@ html[data-panel] #music-detail {
     background: var(--fill);
   }
 }
+
+/* Favorite playlists (Settings): the name and its switch on one row. */
+.mp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
