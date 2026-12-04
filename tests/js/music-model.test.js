@@ -145,6 +145,14 @@ test("roomsOffNotice null when any room is on", () => {
   assert.equal(roomsOffNotice(null, "r2"), null);
 });
 
+test("roomsOffNotice skips unreachable rooms", () => {
+  const down = { id: "r2", on: false, reachable: false };
+  assert.equal(roomsOffNotice([{ id: "r1", on: false, reachable: true }, down], "r2"), null);
+  const stale = { id: "r1", on: true, reachable: false };
+  const living = { id: "r2", on: false, reachable: true };
+  assert.deepEqual(roomsOffNotice([stale, living], "r2"), { turnOn: "r2", line: "Everything was off, so the living room is on." });
+});
+
 test("playNextHint only while repeat is not off", () => {
   assert.equal(playNextHint("off"), null);
   assert.equal(playNextHint("all"), "Turn off repeat and this will play next.");

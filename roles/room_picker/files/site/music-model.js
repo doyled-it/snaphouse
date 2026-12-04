@@ -208,8 +208,9 @@ export function unreachableLine(helperOnline, state) {
 // Nothing is on: say so, and name the room to turn on. The caller supplies the room id.
 export function roomsOffNotice(rooms, livingRoomId) {
   if (!Array.isArray(rooms) || rooms.length === 0) return null;
-  if (rooms.some((room) => room && room.on)) return null;
-  if (!rooms.some((room) => room && room.id === livingRoomId)) return null;
+  const reachable = rooms.filter((room) => room && room.reachable);
+  if (reachable.some((room) => room.on)) return null;
+  if (!reachable.some((room) => room.id === livingRoomId)) return null;
   return { turnOn: livingRoomId, line: OFF_LINE };
 }
 
