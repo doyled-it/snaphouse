@@ -1,0 +1,57 @@
+# snaphouse music service, managed by Ansible (roles/hub_music). Do not edit on the
+# host; change the template and let self-update roll it out.
+#
+# It keeps the owner's Apple Music library index, relays play commands to the Mac helper
+# and publishes music-state.json and the cover files. It serves the small loopback HTTP
+# API (127.0.0.1:{{ music_port }}) nginx proxies at /api/music/. LAN only; there is no
+# inbound access from the internet (AGENTS.md). Hub only.
+#
+# It runs as its own unprivileged user and may write exactly two directories: its
+# private state (the index and the helper secret) and its public output (the state
+# document and covers). It makes no outbound request at all (the Mac calls the hub),
+# so nothing here names a host. UMask 0077 keeps every file it makes private unless the
+# code sets a mode (music-state.json and the covers are set to 0644 so nginx can read them).
+[Unit]
+Description=snaphouse music service (Apple Music index and commands)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=music
+Group=music
+Environment=PYTHONPATH=/opt/snaphouse/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/snaphouse/.venv/bin/python -m snaphouse.musicservice --host 127.0.0.1 --port {{ music_port }} --state-dir /var/lib/snaphouse/music --public-dir /var/lib/snaphouse/public/music
+Restart=always
+RestartSec=5
+UMask=0077
+
+ProtectSystem=strict
+ReadWritePaths=/var/lib/snaphouse/music /var/lib/snaphouse/public/music
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+ProtectProc=invisible
+ProcSubset=pid
+# A backstop for a 32 MB index upload: a runaway parse is cut off, not left to starve the hub.
+MemoryMax=256M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

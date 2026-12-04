@@ -1195,6 +1195,19 @@ title, artist, cover, position and play history still come from the AirPlay meta
 | `POST /api/music/helper/index` | `{"mode": "full"|"delta", "base_rev": int|null, "albums": [IndexAlbum], "removed_albums": [id], "playlists": [IndexPlaylist], "removed_playlists": [id]}` gives `{"rev": int}`; a delta whose `base_rev` is not the hub's rev gets 409 `resync`; at most 32 MB |
 | `PUT /api/music/helper/cover/<hash>` | JPEG at most 200 KB; `<hash>` is 40 hex, the SHA-1 of the body, checked by the hub |
 
+**Other errors.** Every refusal is `{"error": "<sentence>", "code": "<code>"}`: 400 `bad_request` (a malformed or oversize
+body, a missing `Content-Length`, a body that arrives too slowly; the sentence names the problem and never echoes the
+body), 403 `forbidden` "That request is not allowed." (a missing or wrong helper secret, the same body for both, and a
+missing `X-Snaphouse: 1` on a page write), 404 `not_found` "Not found." (an unknown route or id), 404 `not_set_up` "Music
+is not set up." (a helper route while no secret exists on the hub), 405 `method_not_allowed` "That method is not allowed
+here.", 429 `limited` "Too many tries. Wait a minute." and 500 `error` "Something went wrong.". The page shows the
+sentence and never the code.
+
+**Helper timing.** The hub marks the Mac offline after 45 s without a poll, and a full index upload can take up to 120 s,
+so the helper must keep polling while it uploads a large index (the poll runs on its own thread, never queued behind the
+upload). It uploads covers before the index and never in parallel with it, so an index never names a cover the hub has
+not stored; the hub deletes cover files no index entry names once an index is accepted.
+
 `IndexAlbum` = `Album` plus `"cover_hash": str|null` and `"tracks": [Track]`. `IndexPlaylist` = `Playlist` without `pinned`,
 plus `"cover_hash"` and `"tracks": [Track]`. Pinned playlists are a house setting stored on the hub (`pinned.json`), never in
 the index.
