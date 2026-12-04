@@ -69,9 +69,11 @@ test("Music on desktop Home: its own scroll region in the right column, no body 
   const section = blocks.find((b) => /#music-section$/.test(b.sel));
   assert.match(section.decl, /grid-column:\s*2/);
   assert.match(section.decl, /min-height:\s*0/);
-  assert.match(section.decl, /overflow-y:\s*auto/);
+  // The section holds its header, the Mac bar and the search; only .music-scroll scrolls.
+  assert.match(section.decl, /overflow:\s*hidden/);
+  const scroll = blocks.find((b) => /\.music-scroll$/.test(b.sel));
+  assert.match(scroll.decl, /overflow-y:\s*auto/);
   const detail = blocks.find((b) => /#music-detail$/.test(b.sel));
   assert.match(detail.decl, /min-height:\s*0/);
   assert.match(detail.decl, /overflow-y:\s*auto/);
-  assert.ok(blocks.some((b) => /music-search/.test(b.sel) && /position:\s*sticky/.test(b.decl)));
 });

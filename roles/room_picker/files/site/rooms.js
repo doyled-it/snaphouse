@@ -364,6 +364,11 @@ const els = {
   npRepeat: document.getElementById("np-repeat"),
   npUpNext: document.getElementById("np-upnext"),
   npMacError: document.getElementById("np-mac-error"),
+  musicMac: document.getElementById("music-mac"),
+  musicShuffle: document.getElementById("music-shuffle"),
+  musicRepeat: document.getElementById("music-repeat"),
+  musicUpNext: document.getElementById("music-upnext"),
+  musicMacError: document.getElementById("music-mac-error"),
   mdConfirm: document.getElementById("md-confirm"),
   mdConfirmText: document.getElementById("md-confirm-text"),
   mdConfirmPlay: document.getElementById("md-confirm-play"),
@@ -2644,6 +2649,22 @@ function updateNowPlayingCard(track) {
 
 // Back, play/pause and forward for the phone's Bluetooth playback. Hidden for
 // any other source. The play/pause icon follows the track's status.
+// Desktop: the same state on the bar at the top of the music section (view is null when the
+// Mac is not the source). The phone's copy is the now-playing card's own row.
+function renderMusicBar(view) {
+  els.musicMac.hidden = !view;
+  if (!view) {
+    els.musicMacError.hidden = true;
+    return;
+  }
+  els.musicShuffle.setAttribute("aria-pressed", view.shuffle ? "true" : "false");
+  els.musicRepeat.setAttribute("aria-pressed", view.repeat === "off" ? "false" : "true");
+  els.musicRepeat.setAttribute("aria-label", `Repeat ${view.repeat}`);
+  els.musicRepeat.dataset.mode = view.repeat;
+  els.musicUpNext.textContent = view.upNext ? `Up next: ${view.upNext}` : "";
+  els.musicUpNext.hidden = !view.upNext;
+}
+
 function renderPlaybackControls() {
   const view = state.nowTrack ? nowTrackView(state.nowTrack, { music: state.music, nowMs: Date.now() }) : null;
   if (view && view.transport === "mac") {
@@ -2653,18 +2674,16 @@ function renderPlaybackControls() {
     els.npPlayPause.dataset.state = view.playing ? "playing" : "paused";
     els.npPlayPause.setAttribute("aria-label", view.playing ? "Pause" : "Play");
     els.npMac.hidden = false;
-    els.npShuffle.hidden = false;
-    els.npRepeat.hidden = false;
     els.npShuffle.setAttribute("aria-pressed", view.shuffle ? "true" : "false");
     els.npRepeat.textContent = `Repeat ${view.repeat}`;
     els.npUpNext.textContent = view.upNext ? `Up next: ${view.upNext}` : "";
     els.npUpNext.hidden = !view.upNext;
+    renderMusicBar(view);
     return;
   }
   els.npMac.hidden = true;
-  els.npShuffle.hidden = true;
-  els.npRepeat.hidden = true;
   els.npMacError.hidden = true;
+  renderMusicBar(null);
   const controls = playbackControls(state.nowTrack);
   const transport = heroTransport(state.nowTrack, desktopMode);
   els.npAirplay.hidden = !transport.airplay;
@@ -5778,6 +5797,8 @@ const musicFlows = createMusicFlows({
     macError: (text) => {
       els.npMacError.textContent = text || "";
       els.npMacError.hidden = !text;
+      els.musicMacError.textContent = text || "";
+      els.musicMacError.hidden = !text;
     },
   },
   timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
@@ -5788,6 +5809,14 @@ function wireMacControls() {
   els.npShuffle.addEventListener("click", () => {
     haptics.playPause();
     musicFlows.toggleShuffle();
+  });
+  els.musicShuffle.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.toggleShuffle();
+  });
+  els.musicRepeat.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.cycleRepeat();
   });
   els.npRepeat.addEventListener("click", () => {
     haptics.playPause();

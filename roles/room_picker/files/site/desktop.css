@@ -375,31 +375,11 @@
     height: 34px;
   }
 
-  /* The Mac state: the art spans a third track, so the transport keeps its own row
-     and Up next (or the error) gets one line of its own. The hero height is unchanged. */
-  html:not([data-panel]) #now-playing:has(#np-mac:not([hidden])) {
-    grid-template-rows: auto auto auto;
-    row-gap: clamp(6px, 1vh, 12px);
-  }
-
-  html:not([data-panel]) #now-playing:has(#np-mac:not([hidden])) .np-cover {
-    grid-row: 1 / span 3;
-  }
-
-  html:not([data-panel]) .np-mac:not([hidden]) {
-    grid-column: 2;
-    grid-row: 3;
-    align-self: start;
-    justify-content: flex-start;
-    min-width: 0;
-  }
-
-  html:not([data-panel]) .np-upnext,
+  /* The hero holds only previous, play or pause and next, as for a Bluetooth track.
+     Shuffle, repeat and Up next live in the music section's bar instead. */
+  html:not([data-panel]) .np-mac,
   html:not([data-panel]) .np-mac-error {
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: none;
   }
 
   html:not([data-panel]) .np-airplay:not([hidden]) {
@@ -751,10 +731,34 @@
     box-sizing: border-box;
     height: calc(var(--art) + 2 * var(--pad));
     min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     margin-top: 20px;
     padding: 16px 20px;
+  }
+
+  /* The header, the Mac bar and the search field stay put; only this part scrolls. */
+  html:not([data-panel]) .music-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  html:not([data-panel]) #music-section > * {
+    flex: none;
+  }
+
+  html:not([data-panel]) #music-section > .music-scroll {
+    flex: 1 1 0;
+  }
+
+  html:not([data-panel]) .music-mac:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
   }
 
   html:not([data-panel]) #screen-listen:has(#home-strip[hidden]) > #music-section {
@@ -763,13 +767,11 @@
 
   html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) > #play-history-section {
     grid-row: 3;
+    margin-top: 20px;
   }
 
   html:not([data-panel]) .music-search {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background-color: var(--ground);
+    margin-bottom: 6px;
   }
 
   /* An open album, playlist or artist: the whole Home frame, scrolling inside it. */

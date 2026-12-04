@@ -111,23 +111,53 @@ test("the Mac copy has no banned words or dashes", () => {
   }
 });
 
-test("the desktop Mac row has its own grid track, below the transport buttons", () => {
+test("on desktop the hero holds only the three transport buttons and the Mac extras are not in its grid", () => {
   const css = read("desktop.css");
+  const html = read("index.html");
   const rule = (selector) => {
     const at = css.indexOf(selector);
     assert.ok(at >= 0, `${selector} exists`);
     return css.slice(at, css.indexOf("}", at));
   };
-  const row = (text) => Number(/grid-row:\s*(\d+)\s*;/.exec(text)[1]);
-  const controls = rule("html:not([data-panel]) .np-controls:not([hidden])");
-  const mac = rule("html:not([data-panel]) .np-mac:not([hidden])");
-  assert.notEqual(row(mac), row(controls));
-  assert.ok(row(mac) > row(controls));
-  assert.match(rule("html:not([data-panel]) #now-playing:has(#np-mac:not([hidden]))"), /grid-template-rows:\s*auto auto auto;/);
-  // The hero keeps one height in every state.
+  // The phone's row is hidden at desktop width, and no rule gives it a grid track.
+  assert.match(rule("html:not([data-panel]) .np-mac,"), /display: none;/);
+  assert.doesNotMatch(css, /#np-mac:not\(\[hidden\]\)/);
+  assert.doesNotMatch(css, /\.np-mac:not\(\[hidden\]\)/);
+  assert.doesNotMatch(css, /grid-template-rows: auto auto auto;\s*row-gap: clamp\(6px/);
+  // The hero height is one formula in every state.
   assert.match(rule("html:not([data-panel]) #now-playing {"), /height: calc\(var\(--art\) \+ 2 \* var\(--pad\)\);/);
-  // Shuffle and Repeat sit in the controls row, not the Mac row.
+  // Inside #np-controls there are three buttons and nothing else.
+  const block = html.slice(html.indexOf('id="np-controls"'), html.indexOf('id="np-airplay"'));
+  assert.equal((block.match(/<button/g) || []).length, 3);
+  assert.ok(!block.includes("np-shuffle") && !block.includes("np-repeat"));
+});
+
+test("the Mac bar sits in the music section, under its header and above the search, outside the scrolling part", () => {
   const html = read("index.html");
-  const controlsBlock = html.slice(html.indexOf('id="np-controls"'), html.indexOf('id="np-airplay"'));
-  assert.ok(controlsBlock.includes('id="np-shuffle"') && controlsBlock.includes('id="np-repeat"'));
+  const a = html.indexOf('<section id="music-section"');
+  const section = html.slice(a, html.indexOf("</section>", a));
+  const at = (needle) => section.indexOf(needle);
+  assert.ok(at('id="music-h"') < at('id="music-mac"'));
+  assert.ok(at('id="music-mac"') < at('class="music-search"'));
+  assert.ok(at('class="music-search"') < at('class="music-scroll"'));
+  const scroll = section.slice(at('class="music-scroll"'));
+  assert.ok(scroll.includes('id="music-browse"') && scroll.includes('id="music-results"'));
+  for (const id of ["music-mac", "music-shuffle", "music-repeat", "music-upnext", "music-mac-error"]) {
+    assert.ok(!scroll.includes(`id="${id}"`), `${id} is not in the scrolling part`);
+    assert.ok(read("rooms.js").includes(`"${id}"`), `rooms.js looks up ${id}`);
+  }
+  const css = read("desktop.css");
+  const rule = (selector) => css.slice(css.indexOf(selector), css.indexOf("}", css.indexOf(selector)));
+  assert.match(rule("html:not([data-panel]) #music-section {"), /overflow: hidden;/);
+  assert.match(rule("html:not([data-panel]) .music-scroll {"), /overflow-y: auto;/);
+  // The bar is desktop only: hidden by default, shown by desktop.css while the Mac is the source.
+  assert.match(rule(".music-mac {") || read("style.css").slice(read("style.css").indexOf(".music-mac {")), /display: none/);
+  assert.match(css, /\.music-mac:not\(\[hidden\]\) \{\s*display: flex;/);
+});
+
+test("the Play history card keeps its gap below the music section", () => {
+  const css = read("desktop.css");
+  const at = css.indexOf("#music-section:not([hidden])) > #play-history-section");
+  assert.ok(at > 0);
+  assert.match(css.slice(at, css.indexOf("}", at)), /margin-top: 20px;/);
 });
