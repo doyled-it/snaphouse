@@ -35,6 +35,50 @@ GANTRY = "http://127.0.0.1:7420"
 NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
+REAL_DEFAULT_ORCA = macfeed.default_orca
+NOW_MS = int(NOW.timestamp() * 1000)
+
+
+def orca_reply(session=(33.4, "2026-12-01T15:30:00Z"), weekly=(12.6, "2026-12-05T07:00:00Z"), status="ok", updated=NOW_MS - 60_000, extra=None):
+    """A hand made `orca account list --json` reply: invented numbers, no accounts, no emails."""
+
+    def window(spec):
+        percent, when = spec
+        resets = int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000) if isinstance(when, str) and when.startswith("20") else when
+        return {"usedPercent": percent, "resetsAt": resets, "windowMinutes": 300, "unknownKey": "ignored"}
+
+    claude = {"provider": "claude", "status": status, "updatedAt": updated, "error": None, "futureKey": [1, 2]}
+    if session is not None:
+        claude["session"] = window(session)
+    if weekly is not None:
+        claude["weekly"] = window(weekly)
+    claude.update(extra or {})
+    return {"id": "req_1", "ok": True, "result": {"accounts": [], "rateLimits": {"claude": claude, "codex": {"status": "ok"}}}}
+
+
+class FakeOrca:
+    """Stands in for the Orca runner; records calls. Never starts a process."""
+
+    def __init__(self, reply=None, error=None):
+        self.reply, self.error, self.calls = reply, error, 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.reply if isinstance(self.reply, bytes) else json.dumps(self.reply).encode()
+
+
+@pytest.fixture(autouse=True)
+def no_real_orca(monkeypatch):
+    """A test that forgets to inject a runner finds Orca missing, never the real binary."""
+
+    def missing():
+        raise macfeed.OrcaError("missing")
+
+    monkeypatch.setattr(macfeed, "default_orca", missing)
+
+
 def gantry_reply(five=41.4, seven=7.6, status="ok", extra=None):
     buckets = []
     if five is not None:
@@ -79,8 +123,8 @@ class FakeHttp:
         return [c for c in self.calls if "/api/boards/feed" in c["url"]]
 
 
-def deps(home, http, now=NOW):
-    return macfeed.Deps(home=home, http=http, now=lambda: now)
+def deps(home, http, now=NOW, orca=None):
+    return macfeed.Deps(home=home, http=http, now=lambda: now, orca=orca)
 
 
 def log_text(home):
@@ -717,3 +761,193 @@ def test_install_scripts_follow_the_fix_round_rules():
     assert 'script="$appdir/macfeed.py"' in install or "$appdir/macfeed.py" in install
     uninstall = (TOOL / "uninstall.sh").read_text()
     assert 'read -r answer || answer=""' in uninstall
+
+
+# ---------------------------------------------------------------- Orca first
+
+ORCA_DOC = {"claude": {"limits": [
+    {"id": "five_hour", "label": "5 hours", "percent": 33, "resets_at": "2026-12-01T15:30:00Z"},
+    {"id": "weekly", "label": "Week", "percent": 13, "resets_at": "2026-12-05T07:00:00Z"},
+]}}
+
+
+def test_fresh_orca_numbers_are_posted_and_gantry_is_not_asked(home):
+    http, orca = FakeHttp(gantry=[(200, gantry_reply())], hub=[(200, {})]), FakeOrca(orca_reply())
+    assert macfeed.run_once(deps(home, http, orca=orca)) == "posted"
+    assert orca.calls == 1
+    assert [c for c in http.calls if "/api/actions/" in c["url"]] == []
+    assert json.loads(http.posts()[0]["body"]) == ORCA_DOC
+    assert "orca ok limits=2" in log_text(home)
+
+
+def test_orca_parse_ignores_unknown_keys_and_other_providers():
+    assert macfeed.orca_document(orca_reply(extra={"another": {"x": 1}}), NOW) == ORCA_DOC
+
+
+@pytest.mark.parametrize("kwargs,code", [
+    ({"status": "error"}, "status"),
+    ({"updated": NOW_MS - 16 * 60_000}, "stale"),
+    ({"updated": NOW_MS + 10 * 60_000}, "stale"),
+    ({"updated": "now"}, "stale"),
+    ({"updated": 10**400}, "stale"),
+    ({"updated": -(10**400)}, "stale"),
+    ({"session": None, "weekly": None}, "empty"),
+])
+def test_orca_reply_that_is_not_usable_raises_a_code(kwargs, code):
+    with pytest.raises(macfeed.OrcaError) as caught:
+        macfeed.orca_document(orca_reply(**kwargs), NOW)
+    assert caught.value.code == code
+
+
+def test_orca_updated_a_minute_ahead_still_counts():
+    assert macfeed.orca_document(orca_reply(updated=NOW_MS + 60_000), NOW) == ORCA_DOC
+
+
+@pytest.mark.parametrize("bad", [None, "soon", True, float("inf"), 10**30, 10**400, -(10**400), -5, 4_000_000_000_000_000])
+def test_a_bad_reset_drops_that_one_limit_and_its_sibling_posts(bad):
+    doc = macfeed.orca_document(orca_reply(session=(33.4, bad)), NOW)
+    assert [l["id"] for l in doc["claude"]["limits"]] == ["weekly"]
+
+
+@pytest.mark.parametrize("reply", [None, [], {}, {"result": {"rateLimits": {}}}, {"result": {"rateLimits": {"claude": 3}}}])
+def test_orca_reply_with_the_wrong_shape_is_a_json_problem(reply):
+    with pytest.raises(macfeed.OrcaError) as caught:
+        macfeed.orca_document(reply, NOW)
+    assert caught.value.code == "json"
+
+
+@pytest.mark.parametrize("orca,code", [
+    (FakeOrca(orca_reply(status="error")), "status"),
+    (FakeOrca(orca_reply(updated=NOW_MS - 20 * 60_000)), "stale"),
+    (FakeOrca(error=macfeed.OrcaError("exit")), "exit"),
+    (FakeOrca(error=macfeed.OrcaError("timeout")), "timeout"),
+    (FakeOrca(error=macfeed.OrcaError("missing")), "missing"),
+    (FakeOrca(b"<<not json"), "json"),
+    (FakeOrca(orca_reply(session=None, weekly=None)), "empty"),
+])
+def test_orca_trouble_falls_back_to_gantry_and_logs_a_code(home, orca, code):
+    http = FakeHttp(gantry=[(200, gantry_reply())], hub=[(200, {})])
+    assert macfeed.run_once(deps(home, http, orca=orca)) == "posted"
+    assert "orca problem=%s" % code in log_text(home)
+    assert "gantry status=200 limits=2" in log_text(home)
+    assert json.loads(http.posts()[0]["body"])["claude"]["limits"][0]["percent"] == 41
+
+
+def test_a_run_fails_only_when_both_sources_give_nothing(home):
+    http = FakeHttp(gantry=[(503, b"")], hub=[(200, {})])
+    assert macfeed.run_once(deps(home, http, orca=FakeOrca(error=macfeed.OrcaError("missing")))) == "held"
+    assert http.posts() == []
+
+
+def test_orca_success_clears_the_failure_count(home):
+    http = FakeHttp(gantry=[(503, b"")], hub=[(200, {})])
+    gone = FakeOrca(error=macfeed.OrcaError("missing"))
+    macfeed.run_once(deps(home, http, orca=gone))
+    macfeed.run_once(deps(home, http, orca=gone))
+    assert macfeed.run_once(deps(home, http, orca=FakeOrca(orca_reply()))) == "posted"
+    assert macfeed.run_once(deps(home, http, orca=gone)) == "held"
+
+
+def test_orca_text_never_reaches_the_log(home):
+    reply = orca_reply()
+    reply["result"]["accounts"] = [{"label": "CANARY_ACCOUNT", "email": "canary@example.invalid"}]
+    http = FakeHttp(hub=[(200, {})])
+    macfeed.run_once(deps(home, http, orca=FakeOrca(reply)))
+    macfeed.run_once(deps(home, http, orca=FakeOrca(b"CANARY_ACCOUNT canary@example.invalid")))
+    assert "CANARY" not in everything(home) and "canary@" not in everything(home)
+
+
+class FakeProc:
+    """A stand-in for subprocess.Popen: stdout is a byte stream, kill() and wait() are recorded."""
+
+    def __init__(self, data=b"{}", returncode=0, hang=False):
+        import io
+        import threading
+
+        self._gate = threading.Event()
+        self._hang = hang
+        self._io = io.BytesIO(data)
+        self.returncode = returncode
+        self.killed = self.waited = self.read_total = 0
+        self.stdout = self
+
+    def read1(self, n=-1):
+        if self._hang:
+            self._gate.wait(5)
+            return b""
+        chunk = self._io.read(n if n and n > 0 else 65536)
+        self.read_total += len(chunk)
+        return chunk
+
+    def close(self):
+        pass
+
+    def kill(self):
+        self.killed += 1
+        self._gate.set()
+
+    def wait(self, timeout=None):
+        self.waited += 1
+        return self.returncode
+
+
+def patch_popen(monkeypatch, proc=None, error=None):
+    seen = {}
+
+    def fake_popen(argv, **kw):
+        seen["argv"], seen["kw"] = argv, kw
+        if error is not None:
+            raise error
+        return proc
+
+    monkeypatch.setattr(macfeed.subprocess, "Popen", fake_popen)
+    return seen
+
+
+def test_default_runner_calls_the_absolute_binary_without_a_shell(monkeypatch):
+    seen = patch_popen(monkeypatch, FakeProc(b'{"ok": true}'))
+    assert REAL_DEFAULT_ORCA() == b'{"ok": true}'
+    assert seen["argv"] == ["/Applications/Orca.app/Contents/Resources/bin/orca", "account", "list", "--json"]
+    assert not seen["kw"].get("shell")
+    assert seen["kw"]["stderr"] == subprocess.DEVNULL
+    assert seen["kw"]["stdout"] == subprocess.PIPE
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(), PermissionError()])
+def test_default_runner_missing_binary(monkeypatch, error):
+    patch_popen(monkeypatch, error=error)
+    with pytest.raises(macfeed.OrcaError) as caught:
+        REAL_DEFAULT_ORCA()
+    assert caught.value.code == "missing"
+
+
+def test_default_runner_nonzero_exit(monkeypatch):
+    patch_popen(monkeypatch, FakeProc(b"{}", returncode=1))
+    with pytest.raises(macfeed.OrcaError) as caught:
+        REAL_DEFAULT_ORCA()
+    assert caught.value.code == "exit"
+
+
+def test_default_runner_stops_reading_kills_and_reaps_past_the_cap(monkeypatch):
+    proc = FakeProc(b"x" * (10 * macfeed.ORCA_CAP))
+    patch_popen(monkeypatch, proc)
+    with pytest.raises(macfeed.OrcaError) as caught:
+        REAL_DEFAULT_ORCA()
+    assert caught.value.code == "toobig"
+    assert proc.read_total <= macfeed.ORCA_CAP + 65536
+    assert proc.killed >= 1 and proc.waited >= 1
+
+
+def test_default_runner_exactly_at_the_cap_is_accepted(monkeypatch):
+    patch_popen(monkeypatch, FakeProc(b"x" * macfeed.ORCA_CAP))
+    assert len(REAL_DEFAULT_ORCA()) == macfeed.ORCA_CAP
+
+
+def test_default_runner_deadline_kills_and_reaps(monkeypatch):
+    proc = FakeProc(hang=True)
+    patch_popen(monkeypatch, proc)
+    monkeypatch.setattr(macfeed, "TIMEOUT_S", 0.05)
+    with pytest.raises(macfeed.OrcaError) as caught:
+        REAL_DEFAULT_ORCA()
+    assert caught.value.code == "timeout"
+    assert proc.killed >= 1 and proc.waited >= 1

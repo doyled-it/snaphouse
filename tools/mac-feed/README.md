@@ -1,7 +1,9 @@
 # Mac feed
 
 A small job for the owner's Mac. Every 2 minutes it reads the Claude usage limits (5 hours and the
-week) from gantry, read only, and posts them to the hub, which shows them on the frame boards.
+week) and posts them to the hub, which shows them on the frame boards.
+The numbers come from Orca first (its CLI, which already holds fresh ones, so nothing extra to set
+up) and from gantry, read only, when Orca has nothing usable.
 It is not part of any machine's Ansible apply. Python 3.9 or newer (the system `python3` is fine), no
 packages.
 
@@ -57,6 +59,14 @@ gantry answers 421 (logged as `gantry status=421`). Plain `http` is accepted onl
 - Remove: `tools/mac-feed/uninstall.sh` (asks first; removes the agent, the installed copy, the config and the log).
 
 ## What the log lines mean
+
+`orca ok limits=2` means the numbers came from Orca and gantry was not asked. `orca problem=<code>` means
+Orca gave nothing usable and the job fell back to gantry: `missing` (Orca is not installed at
+`/Applications/Orca.app`), `exit` (the command failed), `timeout`, `toobig`, `json` (a reply of an
+unexpected shape), `status` (Orca's Claude numbers are not ok), `stale` (older than 15 minutes), or `empty`
+(no limit with a usable percent and reset). The job reads only Orca's Claude limits, never its account
+names or emails, and logs none of its text. Orca is only run for `account list --json`; nothing in it is
+changed. A run counts as a failure only when both Orca and gantry give nothing.
 
 `config problem=file-mode` (or `dir-mode`, `symlink`, `owner`, `invalid`, `missing`): the config is not safe or
 not valid; fix with `chmod 600` on the file and `chmod 700` on its folder, or run `install.sh` again.
