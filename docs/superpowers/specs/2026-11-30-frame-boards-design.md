@@ -158,7 +158,8 @@ current display values for every block type in use, each with `as_of` and `stale
 - **Redraw key:** each block reduces its value to a "shown value" that changes only when the change
   matters: calendar (the set of visible events, or the next event starting within 10 min), garage
   (open or closed), litter (state word, drawer in 10 percent steps), printer (state, percent in 10
-  percent steps, time left in 15 min steps), Claude (each limit in 5 percent steps, reset time),
+  percent steps, time left in 15 min steps), Claude (each limit at its exact whole percent, reset time; owner decision 2026-12-04. The frame
+  paces these redraws: a percent move inside one color band waits 15 minutes),
   weather (existing bucket), indoor temp (whole degrees). **Builder's call:** exact steps.
 - The frame pushes when the key changes and at least `gap_minutes` have passed since its last push,
   or immediately for the two urgent events. Window start and end always push (once the gap allows).
