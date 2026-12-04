@@ -375,16 +375,31 @@
     height: 34px;
   }
 
+  /* The Mac state: the art spans a third track, so the transport keeps its own row
+     and Up next (or the error) gets one line of its own. The hero height is unchanged. */
+  html:not([data-panel]) #now-playing:has(#np-mac:not([hidden])) {
+    grid-template-rows: auto auto auto;
+    row-gap: clamp(6px, 1vh, 12px);
+  }
+
+  html:not([data-panel]) #now-playing:has(#np-mac:not([hidden])) .np-cover {
+    grid-row: 1 / span 3;
+  }
+
   html:not([data-panel]) .np-mac:not([hidden]) {
     grid-column: 2;
-    grid-row: 2;
-    align-self: end;
+    grid-row: 3;
+    align-self: start;
     justify-content: flex-start;
+    min-width: 0;
   }
 
   html:not([data-panel]) .np-upnext,
   html:not([data-panel]) .np-mac-error {
     text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   html:not([data-panel]) .np-airplay:not([hidden]) {

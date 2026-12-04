@@ -1,6 +1,7 @@
 // The Mac controls on the now-playing card and the guarded Play path. No DOM: the post,
 // the clock and every screen effect are injected, so the rules run under node. The
 // sentences come from music-model.js.
+import { nextRepeat } from "./now-model.js";
 import {
   confirmText,
   controlBody,
@@ -29,7 +30,8 @@ function isSuperseded(text) {
 }
 
 // deps: post(path, body) -> { status, text }, nowTrack(), music(), rooms(), livingRoomId(),
-// setRoomPower(id, on), ui { confirm(text|null), notice(text|null), error(text|null),
+// speakersDown(), now() (ms, or undefined), applyMusic(patch), setRoomPower(id, on) (a
+// promise of true when the room was switched on), ui { confirm(text|null), notice(text|null), error(text|null),
 // macError(text|null) }, timers { setTimeout, clearTimeout }, afterSend().
 export function createMusicFlows(deps) {
   const { post, ui, timers } = deps;
@@ -61,10 +63,19 @@ export function createMusicFlows(deps) {
     if (busy) return null;
     busy = true;
     try {
-      const notice = roomsOffNotice(deps.rooms(), deps.livingRoomId());
-      if (notice) deps.setRoomPower(notice.turnOn, true);
+      // While the speakers cannot be read the room controls are off: no toggle is sent,
+      // the command still goes. A room turned on stays on if the command then fails.
+      const notice = deps.speakersDown() ? null : roomsOffNotice(deps.rooms(), deps.livingRoomId());
+      let turnedOn = false;
+      if (notice) {
+        try {
+          turnedOn = (await deps.setRoomPower(notice.turnOn, true)) !== false;
+        } catch (_) {
+          turnedOn = false;
+        }
+      }
       const reply = await send(body);
-      if (notice) showNotice(notice.line);
+      if (notice && turnedOn && reply.status === 200) showNotice(notice.line);
       return reply;
     } finally {
       busy = false;
@@ -74,7 +85,7 @@ export function createMusicFlows(deps) {
   // host.play: ask first when a phone is playing, otherwise send.
   async function play(body) {
     if (busy) return null;
-    if (needsConfirm(deps.nowTrack(), deps.music())) {
+    if (needsConfirm(deps.nowTrack(), deps.music(), deps.now())) {
       held = body;
       ui.confirm(confirmText);
       return null;
@@ -121,13 +132,25 @@ export function createMusicFlows(deps) {
     busy = true;
     try {
       const reply = await send(body);
-      if (reply.status === 200) ui.macError("");
-      else if (!isSuperseded(reply.text)) ui.macError(errorLine(reply.status, reply.text));
+      if (reply.status === 200) {
+        ui.macError("");
+        // Show the sent value now, so a fast second tap builds on it.
+        if (action === "shuffle") deps.applyMusic({ shuffle: arg });
+        else if (action === "repeat") deps.applyMusic({ repeat: arg });
+        else if (action === "pause") deps.applyMusic({ paused: true });
+        else if (action === "resume") deps.applyMusic({ paused: false });
+      } else if (!isSuperseded(reply.text)) ui.macError(errorLine(reply.status, reply.text));
       return reply;
     } finally {
       busy = false;
     }
   }
 
-  return { play, playNext, confirm, cancel, control, busy: () => busy };
+  const music = () => deps.music() || {};
+  const toggleShuffle = () => control("shuffle", !music().shuffle);
+  const cycleRepeat = () => control("repeat", nextRepeat(music().repeat));
+  // Pause or resume follows the Mac's own paused flag, never the now-playing status.
+  const playPause = () => control(music().paused === true ? "resume" : "pause");
+
+  return { play, playNext, confirm, cancel, control, toggleShuffle, cycleRepeat, playPause, busy: () => busy };
 }

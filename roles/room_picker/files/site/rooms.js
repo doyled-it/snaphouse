@@ -114,7 +114,7 @@ import { createLitterCard } from "./litter-card.js";
 import { createMusicCard } from "./music-card.js";
 import { createMusicFlows, livingRoomIdOf } from "./music-flows.js";
 import { macSource, parseMusicState } from "./music-model.js";
-import { nextRepeat, nowView as nowTrackView } from "./now-model.js";
+import { nowView as nowTrackView } from "./now-model.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
 import { createCalendarsCard } from "./calendars-card.js";
@@ -1310,7 +1310,7 @@ function setRoomPower(id, next) {
   if (next && room && room.groupMuted && room.groupId) {
     sendControl(groupUnmuteRequest(room.groupId));
   }
-  sendControl(toggleRequest(id, next));
+  return sendControl(toggleRequest(id, next));
 }
 
 function onToggle(id) {
@@ -2645,7 +2645,7 @@ function updateNowPlayingCard(track) {
 // Back, play/pause and forward for the phone's Bluetooth playback. Hidden for
 // any other source. The play/pause icon follows the track's status.
 function renderPlaybackControls() {
-  const view = state.nowTrack ? nowTrackView(state.nowTrack, { music: state.music }) : null;
+  const view = state.nowTrack ? nowTrackView(state.nowTrack, { music: state.music, nowMs: Date.now() }) : null;
   if (view && view.transport === "mac") {
     // The Mac is the source: the same three buttons, plus shuffle, repeat and Up next.
     els.npAirplay.hidden = true;
@@ -2653,6 +2653,8 @@ function renderPlaybackControls() {
     els.npPlayPause.dataset.state = view.playing ? "playing" : "paused";
     els.npPlayPause.setAttribute("aria-label", view.playing ? "Pause" : "Play");
     els.npMac.hidden = false;
+    els.npShuffle.hidden = false;
+    els.npRepeat.hidden = false;
     els.npShuffle.setAttribute("aria-pressed", view.shuffle ? "true" : "false");
     els.npRepeat.textContent = `Repeat ${view.repeat}`;
     els.npUpNext.textContent = view.upNext ? `Up next: ${view.upNext}` : "";
@@ -2660,6 +2662,8 @@ function renderPlaybackControls() {
     return;
   }
   els.npMac.hidden = true;
+  els.npShuffle.hidden = true;
+  els.npRepeat.hidden = true;
   els.npMacError.hidden = true;
   const controls = playbackControls(state.nowTrack);
   const transport = heroTransport(state.nowTrack, desktopMode);
@@ -2675,10 +2679,10 @@ function renderPlaybackControls() {
 // now-playing refresh settles the truth.
 function onPlayback(command) {
   const track = state.nowTrack;
-  if (track && macSource(track, state.music)) {
+  if (track && macSource(track, state.music, Date.now())) {
     haptics.playPause();
-    const action = command === "playPause" ? (track.status === "paused" ? "resume" : "pause") : command;
-    musicFlows.control(action);
+    if (command === "playPause") musicFlows.playPause();
+    else musicFlows.control(command);
     return;
   }
   if (!track || track.source !== "bluetooth") return;
@@ -5745,7 +5749,18 @@ const musicFlows = createMusicFlows({
   rooms: () => listenRooms(),
   // The room list flags the room of the machine serving this page; none means no rule.
   livingRoomId: () => livingRoomIdOf(state.config.rooms),
-  setRoomPower,
+  speakersDown: () => state.speakers === "down",
+  now: () => Date.now(),
+  applyMusic: (patch) => {
+    if (!state.music) return;
+    state.music = { ...state.music, ...patch };
+    renderPlaybackControls();
+  },
+  // True when the room was switched on: a failed request drops the speakers to "down".
+  setRoomPower: async (id, on) => {
+    await setRoomPower(id, on);
+    return state.speakers !== "down";
+  },
   ui: {
     confirm: (text) => {
       els.mdConfirm.hidden = !text;
@@ -5772,11 +5787,11 @@ const musicFlows = createMusicFlows({
 function wireMacControls() {
   els.npShuffle.addEventListener("click", () => {
     haptics.playPause();
-    musicFlows.control("shuffle", !(state.music && state.music.shuffle));
+    musicFlows.toggleShuffle();
   });
   els.npRepeat.addEventListener("click", () => {
     haptics.playPause();
-    musicFlows.control("repeat", nextRepeat(state.music ? state.music.repeat : "off"));
+    musicFlows.cycleRepeat();
   });
   els.mdConfirmPlay.addEventListener("click", () => musicFlows.confirm());
   els.mdConfirmCancel.addEventListener("click", () => musicFlows.cancel());
@@ -5802,7 +5817,7 @@ let musicStateTicks = 0;
 
 function musicStateTick() {
   musicStateTicks += 1;
-  if (macSource(state.nowTrack, state.music) || musicStateTicks % MUSIC_STATE_IDLE_EVERY === 0) {
+  if (macSource(state.nowTrack, state.music, Date.now()) || musicStateTicks % MUSIC_STATE_IDLE_EVERY === 0) {
     refreshMusicState();
   }
 }

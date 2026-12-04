@@ -203,3 +203,10 @@ test("up next line hidden when the queue is empty", () => {
   const view = nowView(air(), { music: mac({ upNext: [{ kind: "album", id: "0123456789ABCDEF", label: "Invented Album" }, { kind: "album", id: "FEDCBA9876543210", label: "Later" }] }) });
   assert.equal(view.upNext, "Invented Album");
 });
+
+test("nowView drops the mac transport when the document is stale", () => {
+  const fresh = "2026-12-04T10:00:00Z";
+  const at = Date.parse(fresh);
+  assert.equal(nowView(air(), { music: mac({ updatedAt: fresh }), nowMs: at + 10000 }).transport, "mac");
+  assert.equal(nowView(air(), { music: mac({ updatedAt: fresh }), nowMs: at + 120000 }).transport, "airplay");
+});

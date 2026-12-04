@@ -166,18 +166,34 @@ export function parseMusicState(text) {
   };
 }
 
+export const STATE_STALE_MS = 90000;
+
+// A document the Mac has not refreshed for over 90 s by the page's clock is not trusted
+// (a second guard beside the service flipping online off). No clock or no updated_at is
+// never stale.
+function stale(state, nowMs) {
+  if (!Number.isFinite(nowMs) || typeof state.updatedAt !== "string") return false;
+  const at = Date.parse(state.updatedAt);
+  return Number.isFinite(at) && nowMs - at > STATE_STALE_MS;
+}
+
 // The Mac is the source when it is online and playing and the house stream shows AirPlay.
-export function macSource(nowTrack, state) {
+export function macSource(nowTrack, state, nowMs) {
   return Boolean(
-    nowTrack && state && nowTrack.source === "airplay" && state.online === true && state.playing === true,
+    nowTrack &&
+      state &&
+      nowTrack.source === "airplay" &&
+      state.online === true &&
+      state.playing === true &&
+      !stale(state, nowMs),
   );
 }
 
 // A phone is playing (Bluetooth, or AirPlay that is not the Mac): ask before taking over.
-export function needsConfirm(nowTrack, state) {
+export function needsConfirm(nowTrack, state, nowMs) {
   if (!nowTrack || nowTrack.status !== "playing") return false;
   if (nowTrack.source !== "bluetooth" && nowTrack.source !== "airplay") return false;
-  return !macSource(nowTrack, state);
+  return !macSource(nowTrack, state, nowMs);
 }
 
 export function playBody(kind, id, { track: trackId, shuffle } = {}) {

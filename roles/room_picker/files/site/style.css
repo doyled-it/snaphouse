@@ -651,6 +651,7 @@ a.frame-title {
   justify-content: center;
   gap: 18px;
   margin-top: 2px;
+  flex-wrap: wrap;
 }
 
 .np-controls[hidden] {
@@ -3967,9 +3968,18 @@ html[data-panel] #music-detail {
   padding: 0 14px;
 }
 
+.np-mac-btn[hidden] {
+  display: none;
+}
+
 .np-mac-btn[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+/* One line: a failure replaces the Up next line rather than adding a second one. */
+.np-upnext:has(+ .np-mac-error:not([hidden])) {
+  display: none;
 }
 
 .np-upnext {

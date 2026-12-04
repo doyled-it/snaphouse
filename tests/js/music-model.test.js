@@ -175,3 +175,17 @@ test("parseArtist reads the name and albums, and drops bad rows", () => {
   assert.equal(parseArtist("[]"), null);
   assert.equal(parseArtist("nope"), null);
 });
+
+test("macSource treats a document older than 90 s as no Mac source when given the clock", () => {
+  const state = parseMusicState(stateDoc());
+  const air = { source: "airplay", status: "playing" };
+  const at = Date.parse("2026-12-04T10:00:00Z");
+  assert.equal(macSource(air, state, at + 60000), true);
+  assert.equal(macSource(air, state, at + 90000), true);
+  assert.equal(macSource(air, state, at + 91000), false);
+  assert.equal(needsConfirm(air, state, at + 91000), true);
+  assert.equal(needsConfirm(air, state, at + 5000), false);
+  // No clock, or no updated_at, is not stale.
+  assert.equal(macSource(air, state), true);
+  assert.equal(macSource(air, parseMusicState(stateDoc({ updated_at: null })), at + 999999), true);
+});

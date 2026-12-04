@@ -46,11 +46,11 @@ export function ambientWanted(track, clock, nowMs, limitMs = AMBIENT_PAUSE_MS) {
 // What the Now playing screen shows. `phoneName` is the connected phone from the
 // Bluetooth devices list, or null. While the speakers cannot be read the screen
 // gives way to the Rooms view's banner, so the mode is "none".
-export function nowView(track, { phoneName = null, speakersDown = false, music = null } = {}) {
+export function nowView(track, { phoneName = null, speakersDown = false, music = null, nowMs } = {}) {
   if (!track || speakersDown) {
     return { mode: "none", title: "", artist: "", art: null, paused: false, pausedLine: "", transport: "none", airplayText: "", playing: false, shuffle: false, repeat: "off", upNext: "" };
   }
-  const fromMac = macSource(track, music);
+  const fromMac = macSource(track, music, nowMs);
   const paused = track.status === "paused";
   let transport = "none";
   if (fromMac) transport = "mac";

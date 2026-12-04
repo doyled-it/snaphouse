@@ -94,7 +94,7 @@ test("the Mac state is polled through page-timers, fast only while a Mac track p
   assert.match(src, /MUSIC_STATE_MS = 2000/);
   assert.match(src, /MUSIC_STATE_IDLE_EVERY = 30/);
   assert.match(src, /timers\.add\(musicStateTick, MUSIC_STATE_MS\)/);
-  assert.match(src, /macSource\(state\.nowTrack, state\.music\)/);
+  assert.match(src, /macSource\(state\.nowTrack, state\.music, Date\.now\(\)\)/);
 });
 
 test("the Mac copy has no banned words or dashes", () => {
@@ -109,4 +109,25 @@ test("the Mac copy has no banned words or dashes", () => {
     const text = read(file);
     assert.ok(!text.includes("\u2014") && !text.includes("\u2013"), `${file} has a dash`);
   }
+});
+
+test("the desktop Mac row has its own grid track, below the transport buttons", () => {
+  const css = read("desktop.css");
+  const rule = (selector) => {
+    const at = css.indexOf(selector);
+    assert.ok(at >= 0, `${selector} exists`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const row = (text) => Number(/grid-row:\s*(\d+)\s*;/.exec(text)[1]);
+  const controls = rule("html:not([data-panel]) .np-controls:not([hidden])");
+  const mac = rule("html:not([data-panel]) .np-mac:not([hidden])");
+  assert.notEqual(row(mac), row(controls));
+  assert.ok(row(mac) > row(controls));
+  assert.match(rule("html:not([data-panel]) #now-playing:has(#np-mac:not([hidden]))"), /grid-template-rows:\s*auto auto auto;/);
+  // The hero keeps one height in every state.
+  assert.match(rule("html:not([data-panel]) #now-playing {"), /height: calc\(var\(--art\) \+ 2 \* var\(--pad\)\);/);
+  // Shuffle and Repeat sit in the controls row, not the Mac row.
+  const html = read("index.html");
+  const controlsBlock = html.slice(html.indexOf('id="np-controls"'), html.indexOf('id="np-airplay"'));
+  assert.ok(controlsBlock.includes('id="np-shuffle"') && controlsBlock.includes('id="np-repeat"'));
 });
