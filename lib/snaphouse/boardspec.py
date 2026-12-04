@@ -158,6 +158,32 @@ def validate_board(board) -> dict:
     }
 
 
+_DRAFT_KEYS = {"layout", "slots"}
+
+
+def validate_draft(draft) -> dict:
+    """Return the cleaned ``{"layout", "slots"}`` of an unsaved board.
+
+    The same layout, fit and option rules as ``validate_board``, with no id and no name.
+    Raises ``BoardSpecError`` with a short sentence.
+    """
+    if not isinstance(draft, dict):
+        raise BoardSpecError("That is not a valid board.")
+    if set(draft) - _DRAFT_KEYS:
+        raise BoardSpecError("That board has fields that are not allowed.")
+    layout = draft.get("layout")
+    if not isinstance(layout, str) or layout not in LAYOUTS:
+        raise BoardSpecError("That is not one of the board layouts.")
+    sizes = LAYOUTS[layout]
+    slots = draft.get("slots")
+    if not isinstance(slots, list) or len(slots) != len(sizes):
+        raise BoardSpecError(f"That layout has {len(sizes)} slots.")
+    return {
+        "layout": layout,
+        "slots": [_validate_slot(slot, size) for slot, size in zip(slots, sizes)],
+    }
+
+
 def canonical_table() -> dict:
     """The layout and fit tables other repos copy."""
     return {

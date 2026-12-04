@@ -221,3 +221,38 @@ def test_calendar_cap_matches_the_service():
     from snaphouse import boards, boardspec
 
     assert boardspec.CALENDARS_MAX == boards.MAX_CALENDARS == 6
+
+
+# ---- validate_draft: the editor's unsaved board (layout and slots only) ----
+
+
+def test_validate_draft_accepts_layout_and_slots():
+    slots = [{"block": "time", "options": {}}, None, None, None, None]
+    assert boardspec.validate_draft({"layout": "focus", "slots": slots}) == {
+        "layout": "focus",
+        "slots": slots,
+    }
+
+
+def test_validate_draft_fills_default_options():
+    out = boardspec.validate_draft({"layout": "two-wide-four", "slots": [{"block": "calendar"}] + [None] * 5})
+    assert out["slots"][0] == {"block": "calendar", "options": {"calendars": None}}
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "x",
+        {"layout": "focus"},
+        {"layout": "nope", "slots": [None] * 5},
+        {"layout": "focus", "slots": [None] * 4},
+        {"layout": "focus", "slots": [None] * 9},
+        {"layout": "focus", "slots": [None] * 5, "name": "Desk"},
+        {"layout": "focus", "slots": [None] * 5, "id": "desk"},
+        {"layout": "six", "slots": [{"block": "calendar", "options": {}}] + [None] * 5},
+        {"layout": "six", "slots": [{"block": "time", "options": {"x": 1}}] + [None] * 5},
+    ],
+)
+def test_validate_draft_refuses_bad_drafts(draft):
+    with pytest.raises(BoardSpecError):
+        boardspec.validate_draft(draft)

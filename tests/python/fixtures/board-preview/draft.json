@@ -1,0 +1,33 @@
+{
+  "layout": "dense",
+  "slots": [
+    {
+      "block": "calendar",
+      "options": {}
+    },
+    {
+      "block": "time",
+      "options": {}
+    },
+    {
+      "block": "weather",
+      "options": {}
+    },
+    {
+      "block": "garage",
+      "options": {}
+    },
+    {
+      "block": "litter",
+      "options": {}
+    },
+    {
+      "block": "printer",
+      "options": {}
+    },
+    {
+      "block": "claude",
+      "options": {}
+    }
+  ]
+}
