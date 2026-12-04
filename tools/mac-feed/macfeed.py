@@ -83,6 +83,8 @@ BUCKETS = (("five_hour", "five_hour", "5 hours"), ("seven_day", "weekly", "Week"
 
 WHEN_MIN = datetime(2000, 1, 1, tzinfo=timezone.utc)
 WHEN_MAX = datetime(2101, 1, 1, tzinfo=timezone.utc)
+WHEN_MIN_MS = WHEN_MIN.timestamp() * 1000
+WHEN_MAX_MS = WHEN_MAX.timestamp() * 1000
 
 _SECRET = re.compile(r"[0-9a-f]{64}")
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{8,256}")
@@ -519,32 +521,68 @@ def to_document(reply: Any) -> Dict[str, Any]:
     return {"claude": {"limits": limits}}
 
 
-def default_orca() -> bytes:
-    """Run ``orca account list --json`` and return its stdout. Raises OrcaError with a fixed code."""
+def _reap(proc: Any) -> None:
+    """Kill the child if it is still running and collect it, so none is left behind."""
     try:
-        done = subprocess.run([ORCA_BIN, "account", "list", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, check=False)
-    except subprocess.TimeoutExpired:
-        raise OrcaError("timeout") from None
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.stdout.close()
+    except OSError:
+        pass
+    proc.wait()
+
+
+def default_orca() -> bytes:
+    """Run ``orca account list --json`` and return its stdout. Raises OrcaError with a fixed code.
+
+    stdout is read in chunks and at most ``ORCA_CAP`` bytes are kept; a longer reply kills the child.
+    One ``TIMEOUT_S`` deadline covers the whole run: a timer kills the child, which ends the read.
+    """
+    try:
+        proc = subprocess.Popen([ORCA_BIN, "account", "list", "--json"], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     except OSError:
         raise OrcaError("missing") from None
-    if done.returncode != 0:
-        raise OrcaError("exit")
-    if len(done.stdout) > ORCA_CAP:
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(TIMEOUT_S, expire)
+    timer.daemon = True
+    timer.start()
+    chunks: List[bytes] = []
+    size = 0
+    try:
+        while size <= ORCA_CAP:
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        timer.cancel()
+        _reap(proc)
+    if expired.is_set():
+        raise OrcaError("timeout")
+    if size > ORCA_CAP:
         raise OrcaError("toobig")
-    return done.stdout
+    if proc.returncode != 0:
+        raise OrcaError("exit")
+    return b"".join(chunks)
 
 
 def _orca_when(value: Any) -> str:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    # Range first, as _percent does: comparing a huge int never overflows, but isfinite() would.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not WHEN_MIN_MS <= value < WHEN_MAX_MS:
         raise DataError("when")
-    try:
-        aware = datetime.fromtimestamp(int(value // 1000), tz=timezone.utc)
-    except (ValueError, OverflowError, OSError):
-        raise DataError("when") from None
-    if not WHEN_MIN <= aware < WHEN_MAX:
-        raise DataError("when")
-    return aware.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(int(value // 1000), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def orca_document(reply: Any, now: datetime) -> Dict[str, Any]:
@@ -562,10 +600,10 @@ def orca_document(reply: Any, now: datetime) -> Dict[str, Any]:
     if claude.get("status") != "ok":
         raise OrcaError("status")
     updated = claude.get("updatedAt")
-    if isinstance(updated, bool) or not isinstance(updated, (int, float)) or not math.isfinite(updated):
-        raise OrcaError("stale")
-    age_s = now.timestamp() - updated / 1000.0
-    if age_s > ORCA_MAX_AGE_S or age_s < -ORCA_MAX_AHEAD_S:
+    now_ms = now.timestamp() * 1000.0
+    # Range first (false for NaN, no overflow on a huge int): fresh means within the age window.
+    if isinstance(updated, bool) or not isinstance(updated, (int, float)) \
+            or not now_ms - ORCA_MAX_AGE_S * 1000 <= updated <= now_ms + ORCA_MAX_AHEAD_S * 1000:
         raise OrcaError("stale")
     found = []
     for source, ident, label in ORCA_WINDOWS:
