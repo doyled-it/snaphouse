@@ -240,7 +240,7 @@ wheels = [
 [[package]]
 name = "nightstand"
 version = "0.1.0"
-source = { git = "https://github.com/doyled-it/nightstand?rev=cad2f0ae85293a42749b2a3116c965ad8138f130#cad2f0ae85293a42749b2a3116c965ad8138f130" }
+source = { git = "https://github.com/doyled-it/nightstand?rev=7d39ef4139e84dad1f93d4e6bb30718b4dd68c29#7d39ef4139e84dad1f93d4e6bb30718b4dd68c29" }
 dependencies = [
     { name = "httpx" },
     { name = "pillow" },
@@ -542,7 +542,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "jeepney", specifier = ">=0.9" },
-    { name = "nightstand", marker = "extra == 'hub'", git = "https://github.com/doyled-it/nightstand?rev=cad2f0ae85293a42749b2a3116c965ad8138f130" },
+    { name = "nightstand", marker = "extra == 'hub'", git = "https://github.com/doyled-it/nightstand?rev=7d39ef4139e84dad1f93d4e6bb30718b4dd68c29" },
     { name = "pillow", marker = "extra == 'hub'", specifier = ">=10" },
     { name = "pillow-heif", marker = "extra == 'hub'", specifier = ">=0.16" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
