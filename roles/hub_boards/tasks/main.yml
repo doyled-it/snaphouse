@@ -152,6 +152,20 @@
   when: common_systemd_init
   notify: Restart the board preview service
 
+# The renderer is the nightstand package pinned in uv.lock, which the selfupdate role's
+# `uv sync` installs earlier in the apply. A pin bump changes no snaphouse module, so the
+# module digest above never fires; digest the lock file too. The boards service imports
+# only snaphouse modules and the standard library, so it needs no such digest.
+- name: Record the lock file digest so the board preview restarts when a dependency changes
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', '/opt/snaphouse/uv.lock') | hash('sha1') }}\n"
+    dest: /etc/snaphouse/boardpreview-lock.sha1
+    owner: root
+    group: root
+    mode: "0644"
+  when: common_systemd_init
+  notify: Restart the board preview service
+
 # Reload nginx and systemd now if their config changed, so the proxy and the unit are
 # live before `snaphouse verify` runs at the end of this apply. Every handler is gated
 # on systemd, so this is a no-op in the CI container.
