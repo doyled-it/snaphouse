@@ -64,3 +64,16 @@ def test_pyproject_declares_the_hub_extra_with_pillow():
     extras = data["project"].get("optional-dependencies", {})
     assert "hub" in extras, "pyproject must declare the [project.optional-dependencies] hub extra"
     assert any(dep.lower().startswith("pillow") for dep in extras["hub"])
+
+
+def test_nightstand_renderer_pin_is_in_the_hub_extra_only():
+    # The live board preview renders with nightstand's own code. It is pinned by
+    # git sha in the hub extra, so the Pis (which never sync the extra) and the
+    # runtime and dev dependencies never carry it.
+    data = tomllib.loads(PYPROJECT.read_text())
+    hub = data["project"]["optional-dependencies"]["hub"]
+    pins = [dep for dep in hub if dep.lower().startswith("nightstand")]
+    assert len(pins) == 1
+    assert "git+https://github.com/doyled-it/nightstand@" in pins[0]
+    assert not any("nightstand" in dep.lower() for dep in data["project"]["dependencies"])
+    assert not any("nightstand" in dep.lower() for dep in data["dependency-groups"]["dev"])

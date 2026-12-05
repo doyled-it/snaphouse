@@ -25,6 +25,21 @@
     home: /var/lib/snaphouse/boards
     create_home: false
 
+- name: Create the board preview group
+  ansible.builtin.group:
+    name: boardpreview
+    system: true
+
+- name: Create the board preview user
+  # Its own account, never in the boards group: it reads two public files and writes
+  # nothing, so it has no business near the private boards state.
+  ansible.builtin.user:
+    name: boardpreview
+    group: boardpreview
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
 - name: Create the private boards state directory
   # Holds calendars.json (the links, 0600). Only the service user can enter it.
   ansible.builtin.file:
@@ -65,6 +80,17 @@
     - Reload systemd for hub_boards
     - Restart the boards service
 
+- name: Install the board preview service unit
+  ansible.builtin.template:
+    src: snaphouse-board-preview.service.j2
+    dest: /etc/systemd/system/snaphouse-board-preview.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for hub_boards
+    - Restart the board preview service
+
 - name: Proxy the boards API and serve board-data.json through nginx
   # Drops into the web role's include dir as its own file.
   ansible.builtin.template:
@@ -79,6 +105,14 @@
   ansible.builtin.copy:
     src: verify.d/board_data.sh
     dest: /etc/snaphouse/verify.d/board_data.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the board preview verify check
+  ansible.builtin.copy:
+    src: verify.d/board_preview.sh
+    dest: /etc/snaphouse/verify.d/board_preview.sh
     owner: root
     group: root
     mode: "0755"
@@ -104,6 +138,20 @@
   when: common_systemd_init
   notify: Restart the boards service
 
+# The preview service is its own unit with its own module (boardpreview.py), so a change
+# to it restarts only that unit.
+- name: Record the board preview module digest so the service restarts when it changes
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', '/opt/snaphouse/lib/snaphouse/' ~ item) | hash('sha1') }}\n"
+    dest: "/etc/snaphouse/{{ item | replace('.py', '') }}.sha1"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - boardpreview.py
+  when: common_systemd_init
+  notify: Restart the board preview service
+
 # Reload nginx and systemd now if their config changed, so the proxy and the unit are
 # live before `snaphouse verify` runs at the end of this apply. Every handler is gated
 # on systemd, so this is a no-op in the CI container.
@@ -116,6 +164,15 @@
     enabled: true
     state: started
   # Only on a real systemd host; the CI container has no running init.
+  when: common_systemd_init
+  tags:
+    - service
+
+- name: Enable and start the board preview service
+  ansible.builtin.systemd_service:
+    name: snaphouse-board-preview.service
+    enabled: true
+    state: started
   when: common_systemd_init
   tags:
     - service

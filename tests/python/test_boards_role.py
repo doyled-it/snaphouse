@@ -176,7 +176,7 @@ def test_board_data_is_home_only_no_cache_and_served_from_the_boards_dir():
 
 def test_no_other_location_serves_board_data_or_the_state_directory():
     conf = _code(_render(NGINX_TEMPLATE))
-    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 4
+    assert conf.count("location") == len(re.findall(r"^location ", conf, re.M)) == 5
     assert STATE_DIR not in conf and "calendars.json" not in conf
 
 
