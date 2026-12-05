@@ -28,3 +28,32 @@ test("every slot sits inside the 800 by 480 stage and no two slots overlap", () 
     });
   }
 });
+
+import { slotAt, slotOutline } from "../../roles/room_picker/files/site/board-layouts.js";
+
+test("slotOutline gives every slot's rectangle in percent of the 800 by 480 stage", () => {
+  for (const [layout, rects] of Object.entries(LAYOUT_RECTS)) {
+    rects.forEach((r, i) => {
+      const o = slotOutline(layout, i);
+      assert.equal(o.left, (r.x / 800) * 100);
+      assert.equal(o.top, (r.y / 480) * 100);
+      assert.equal(o.width, (r.w / 800) * 100);
+      assert.equal(o.height, (r.h / 480) * 100);
+    });
+  }
+  assert.equal(slotOutline("focus", 99), null);
+  assert.equal(slotOutline("nope", 0), null);
+});
+
+test("slotAt hits the slot under a point (fractions of the picture), edges included, and nothing in a gap", () => {
+  // focus: large slot 0 is x 12..788, y 12..312; small slot 1 starts at x 12, y 324.
+  assert.equal(slotAt("focus", 12 / 800, 12 / 480), 0);
+  assert.equal(slotAt("focus", 788 / 800, 312 / 480), 0);
+  assert.equal(slotAt("focus", 100 / 800, 400 / 480), 1);
+  assert.equal(slotAt("focus", 700 / 800, 400 / 480), 4);
+  assert.equal(slotAt("focus", 100 / 800, 318 / 480), null); // the gap between rows
+  assert.equal(slotAt("focus", 203 / 800, 400 / 480), null); // the gap between columns
+  assert.equal(slotAt("focus", 2 / 800, 2 / 480), null); // the margin
+  assert.equal(slotAt("focus", -0.1, 0.5), null);
+  assert.equal(slotAt("focus", 1.2, 0.5), null);
+});

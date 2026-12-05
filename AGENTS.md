@@ -458,6 +458,37 @@ transport: `boards-flows.js` (`saveBoard`, `deleteBoard`, `addEntry`, `removeEnt
   dirty a `beforeunload` warning is on. Discard drops the draft; nothing is lost until the owner says so.
 - **Calendar read.** The editor reads the calendar list once per open (`createCalendarLoader`); a failure (the tunnel, no
   network) is remembered and only "Try again" reads again.
+- **Live preview.** The editor shows the picture a frame would draw, from the hub's own renderer, with the house's
+  live data (design: `docs/superpowers/specs/2026-12-04-board-real-preview-design.md`). Pure rules:
+  `board-preview-live-model.js` (`liveBody`, `draftKey`, `outcomeOf`, `slotNotes`, `standInLabel`, `DEBOUNCE_MS` 300,
+  `REFRESH_MS` 60000, `TIMEOUT_MS` 5000); the loader is `board-preview-live.js` (`createLivePreview`: debounce, one
+  abortable request, a sequence guard bumped in `request()` as well as on fire, so an answer that lands inside the
+  debounce of a newer edit is dropped; one blob URL at a time, one retry after 1 s for a 429 or 503). `rooms.js` supplies
+  `liveTransport` (`POST /api/board-preview` with `X-Snaphouse: 1`; a non-200 answer is returned as data, never thrown;
+  a 400 carries the hub's `error` sentence; a 200 must be `image/png` by both `Content-Type` and the blob's type
+  (`isPng`), else it is returned as status 415, which reads as unavailable) and registers the 60 s refresh with
+  `page-timers.js` (not in panel mode); `boardEditor.refresh()` does nothing while the editor is closed. A request goes
+  out only when the draft's `draftKey` changes (a name edit or tapping another slot asks for nothing), and never for a
+  draft `checkBoard` already refuses (checked with a placeholder name, since the name is not drawn): the stand-in shows
+  "Sample preview. " plus that sentence. **Snapshot:** the picture on screen carries a deep copy of the layout and
+  slots it was requested with (`snapshot` in the loader's `loading` and `ready` states). The outline, the tap hit-test,
+  the `alt` text and `slotNotes` all read that copy, never `ed.draft`, so an in-place edit or a layout switch while a
+  picture is loading or stale cannot misplace them; while the snapshot's layout differs from the draft's, the outline
+  is hidden and taps are ignored until the new picture arrives. **Outline:** `#be-outline` sits over
+  `#be-live-img` at the chosen slot's rectangle in percent of the stage (`slotOutline` in `board-layouts.js`), never in
+  the picture; tapping the picture hit-tests the same rectangles (`slotAt`, a tap in a gap or margin picks nothing)
+  and picks that slot. While a new picture loads the old one stays, dimmed to 60 percent. The note reads "This is how
+  <frame> will draw it now, with the house's live data." plus one sentence per slot without data ("Weather has no data
+  right now.") or with old data ("Weather data is out of date."); the image `alt` lists every slot and its block.
+  **Stand-in:** on a 404, a 5xx, a network error, a timeout, a non-PNG answer, an image that will not decode (the
+  `error` event on the live image calls `broken()`) or a second 429 or 503 the existing drawing returns, relabelled
+  "Sample preview. Live data is not available right now.", and on a 403 (the tunnel) "Live preview only works on the
+  home Wi-Fi.". A 400 (a draft the hub refuses) is the `invalid` outcome: the label is "Sample preview. " plus the
+  hub's own sentence, and neither it nor a page-side refusal is re-sent by the 60 s refresh until the draft key
+  changes. None of these raises a toast or an error line. "Preview this state" (printer) is stand-in only and hidden
+  while the live picture shows. Leaving the editor stops the loader and revokes the blob URL. Without a `transport`
+  the editor behaves as before. Tests:
+  `board-preview-live-model.test.js`, `board-preview-live.test.js`, `boards-editor-live.test.js`.
 - **Slots.** Each slot offers only blocks that fit its size; a small slot says calendar needs a large or wide slot.
   Changing layout keeps blocks that still fit. The printer slot offers "Whichever is printing" (the page has no printer
   list yet); calendar slots list the linked calendars by provider and date, or all of them.
