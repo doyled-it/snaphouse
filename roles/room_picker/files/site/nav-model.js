@@ -44,6 +44,15 @@ export function resolveScreen(hash, visible) {
   if (!isVisible(screen, visible)) {
     return { screen: "listen", hash: "#listen" };
   }
+  if (screen === "listen") {
+    // "#listen/<album|playlist|artist>/<id>" is a page inside Listen, kept while the music
+    // section may show. `visible.music` false (the section is known to be hidden) drops it.
+    const view = musicView(hash);
+    if (view.kind !== "home" && !(visible && visible.music === false)) {
+      return { screen, hash: musicHash(view.kind, view.id) };
+    }
+    return { screen, hash: "#listen" };
+  }
   if (screen === "frame") {
     const text = typeof hash === "string" ? hash : "";
     return { screen, hash: text.startsWith("#") ? text : `#${text}` };
@@ -160,4 +169,26 @@ export function normalizeEditorHash(view, knownFrames, selected) {
     return null;
   }
   return boardEditorHash(knownFrames.includes(selected) ? selected : knownFrames[0], view.board === "new" ? null : view.board);
+}
+
+// The music pages inside Listen: #listen/album/<id>, #listen/playlist/<id>,
+// #listen/artist/<id>. An id is 16 uppercase hex characters, checked here so nothing else
+// in a hash is ever built into a request. Anything else is the Listen home.
+const MUSIC_ID_RE = /^[0-9A-F]{16}$/;
+const MUSIC_KINDS = ["album", "playlist", "artist"];
+
+export function musicView(hash) {
+  const text = typeof hash === "string" ? hash.replace(/^#/, "") : "";
+  const parts = text.split("/");
+  if (parts.length === 3 && parts[0] === "listen" && MUSIC_KINDS.includes(parts[1]) && MUSIC_ID_RE.test(parts[2])) {
+    return { kind: parts[1], id: parts[2] };
+  }
+  return { kind: "home", id: null };
+}
+
+export function musicHash(kind, id) {
+  if (!MUSIC_KINDS.includes(kind) || typeof id !== "string" || !MUSIC_ID_RE.test(id)) {
+    return "#listen";
+  }
+  return `#listen/${kind}/${id}`;
 }

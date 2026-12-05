@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fakeDocument } from "./fake-dom.js";
 
 const HTML = readFileSync(new URL("../../roles/room_picker/files/site/index.html", import.meta.url), "utf8");
-const TAGS = { "cal-link": "input", "be-name": "input", "sc-start": "input", "sc-end": "input", "sc-alt-n": "input", "sc-alt": "input" };
+const TAGS = { "cal-link": "input", "be-name": "input", "sc-start": "input", "sc-end": "input", "sc-alt-n": "input", "sc-alt": "input", "music-search": "input" };
 
 export function pageDocument() {
   const doc = fakeDocument();

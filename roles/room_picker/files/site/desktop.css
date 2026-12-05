@@ -375,6 +375,13 @@
     height: 34px;
   }
 
+  /* The hero holds only previous, play or pause and next, as for a Bluetooth track.
+     Shuffle, repeat and Up next live in the music section's bar instead. */
+  html:not([data-panel]) .np-mac,
+  html:not([data-panel]) .np-mac-error {
+    display: none;
+  }
+
   html:not([data-panel]) .np-airplay:not([hidden]) {
     display: block;
     grid-column: 2;
@@ -709,8 +716,92 @@
     grid-row: 6;
   }
 
+  /* Settings: the favorite playlists in the right column, in the first free cell. */
+  html:not([data-panel]) #music-pins {
+    grid-column: 2;
+  }
+
   /* Gallery: the grid fills the width with larger tiles. */
   html:not([data-panel]) #library .grid {
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  }
+
+  /* Music on Listen: the right column, in the row beside the hero and exactly as tall as
+     it, so no row of the Home grid changes size. It scrolls inside itself, the search field
+     stays pinned, and Play history keeps the row beside the mixer. */
+  html:not([data-panel]) #music-section {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: stretch;
+    box-sizing: border-box;
+    height: calc(var(--art) + 2 * var(--pad));
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    margin-top: 20px;
+    padding: 16px 20px;
+  }
+
+  /* The header, the Mac bar and the search field stay put; only this part scrolls. */
+  html:not([data-panel]) .music-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  html:not([data-panel]) #music-section > * {
+    flex: none;
+  }
+
+  html:not([data-panel]) #music-section > .music-scroll {
+    flex: 1 1 0;
+  }
+
+  html:not([data-panel]) .music-mac:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+  }
+
+  html:not([data-panel]) #screen-listen:has(#home-strip[hidden]) > #music-section {
+    margin-top: 0;
+  }
+
+  html:not([data-panel]) #screen-listen:has(#music-section:not([hidden])) > #play-history-section {
+    grid-row: 3;
+    margin-top: 20px;
+  }
+
+  html:not([data-panel]) .music-search {
+    margin-bottom: 6px;
+  }
+
+  /* An open album, playlist or artist: the whole Home frame, scrolling inside it. */
+  html:not([data-panel]) #music-detail {
+    grid-column: 1 / -1;
+    grid-row: 2 / span 2;
+    margin-top: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 24px 28px;
+    max-width: 760px;
+  }
+
+  html:not([data-panel]) .m-car {
+    margin: 0;
+    padding: 0 0 4px;
+  }
+
+  html:not([data-panel]) .m-card,
+  html:not([data-panel]) .m-card-cv {
+    width: 132px;
+  }
+
+  html:not([data-panel]) .m-card-cv {
+    height: 132px;
   }
 }

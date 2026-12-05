@@ -1136,6 +1136,12 @@ Home is exactly one viewport, the two zones end on the same bottom edge and noth
 page. Shorter windows scroll the page instead of crushing the faders (the mixer keeps 460 px).
 Room and hero sizes scale with `vh` so 1100x760 still fits.
 
+The Music section ("Play from the Mac") sits in the right column beside the hero, exactly as tall as the hero
+(`--art + 2 * --pad`), so no row of the Home grid changes size and Home stays one viewport. It scrolls inside
+itself with the search field pinned (`position: sticky`); Play history keeps the row beside the mixer. An open
+album, playlist or artist page spans the Home frame and scrolls inside it. `desktop-wiring.test.js` pins that no
+music rule touches `body` or `main`.
+
 ## Panel settings
 
 The owner changes the panel's screen settings on the panel itself (design:

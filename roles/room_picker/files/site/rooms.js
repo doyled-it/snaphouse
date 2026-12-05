@@ -109,8 +109,13 @@ import {
 import { renderStatusStrip } from "./desktop-home.js";
 import { statusChips } from "./desktop-status-model.js";
 import { DESKTOP_QUERY, climatePollShown, everythingOffHidden, garagePollShown, heroTransport, isDesktop, litterPollShown } from "./desktop-model.js";
-import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, resolveScreen, visibleTabs } from "./nav-model.js";
+import { boardEditorHash, climateTabVisible, frameTabVisible, frameView, garageTabVisible, guardLeave, normalizeEditorHash, litterTabVisible, musicView, resolveScreen, visibleTabs } from "./nav-model.js";
 import { createLitterCard } from "./litter-card.js";
+import { createMusicCard } from "./music-card.js";
+import { createMusicSettings } from "./music-settings.js";
+import { createMusicFlows, livingRoomIdOf } from "./music-flows.js";
+import { macSource, parseMusicState } from "./music-model.js";
+import { nowView as nowTrackView } from "./now-model.js";
 import { createBoardsCard } from "./boards-card.js";
 import { createBoardEditor } from "./boards-editor.js";
 import { createCalendarsCard } from "./calendars-card.js";
@@ -239,6 +244,12 @@ const GARAGE_IDLE_EVERY = garagePollMs(false) / GARAGE_MS;
 // once a minute from the other tabs (litter-model.js pollMs).
 const LITTER_MS = 15000;
 const LITTER_IDLE_EVERY = litterPollMs(false) / LITTER_MS;
+// Whether the library section of Listen shows: /api/music/status, once a minute.
+const MUSIC_STATUS_MS = 60000;
+// The Mac's playing state (music-state.json): every 2 s while a Mac track plays, once a
+// minute otherwise, through the same timer.
+const MUSIC_STATE_MS = 2000;
+const MUSIC_STATE_IDLE_EVERY = 30;
 
 // Shown on the connection line when a status reply will not parse. The page
 // keeps its last good render and says so quietly rather than breaking.
@@ -349,6 +360,21 @@ const els = {
   npHowto: document.getElementById("np-howto"),
   homeStrip: document.getElementById("home-strip"),
   npAirplay: document.getElementById("np-airplay"),
+  npMac: document.getElementById("np-mac"),
+  npShuffle: document.getElementById("np-shuffle"),
+  npRepeat: document.getElementById("np-repeat"),
+  npUpNext: document.getElementById("np-upnext"),
+  npMacError: document.getElementById("np-mac-error"),
+  musicMac: document.getElementById("music-mac"),
+  musicShuffle: document.getElementById("music-shuffle"),
+  musicRepeat: document.getElementById("music-repeat"),
+  musicUpNext: document.getElementById("music-upnext"),
+  musicMacError: document.getElementById("music-mac-error"),
+  mdConfirm: document.getElementById("md-confirm"),
+  mdConfirmText: document.getElementById("md-confirm-text"),
+  mdConfirmPlay: document.getElementById("md-confirm-play"),
+  mdConfirmCancel: document.getElementById("md-confirm-cancel"),
+  mdNotice: document.getElementById("md-notice"),
   everythingOff: document.getElementById("everything-off"),
   npProgress: document.getElementById("np-progress"),
   npFill: document.getElementById("np-fill"),
@@ -456,6 +482,12 @@ const state = {
   // read has finished, which the Litter tab's visibility waits on.
   litter: null,
   litterProbed: false,
+  // Whether the Mac library section is known to show, and whether the first read has
+  // finished (a #listen/album/<id> link is kept until it has).
+  musicVisible: false,
+  musicProbed: false,
+  // The parsed music-state.json (music-model.js), or null: no Mac source.
+  music: null,
   // The last classified machines (health-model.js), for the panel's House health.
   health: { troubled: [], notSetUp: [], rows: [] },
   config: { rooms: [] },
@@ -577,6 +609,7 @@ async function start() {
   els.npPrev.addEventListener("click", () => onPlayback("previous"));
   els.npPlayPause.addEventListener("click", () => onPlayback("playPause"));
   els.npNext.addEventListener("click", () => onPlayback("next"));
+  wireMacControls();
   wireArtManager();
   wireFrameControl();
   wirePairing();
@@ -584,6 +617,12 @@ async function start() {
   wireClimate();
   wireGarage();
   litterCard.wire();
+  if (musicSettings) {
+    musicSettings.wire();
+  }
+  if (musicCard) {
+    musicCard.wire();
+  }
   boardsCard.wire();
   boardEditor.wire();
   calendarsCard.wire();
@@ -596,6 +635,9 @@ async function start() {
   refreshClimate();
   refreshGarage();
   refreshLitter();
+  if (musicCard) {
+    musicCard.refreshStatus();
+  }
   // Read the frame-control document first (it sets the legacy flag and the frame
   // list), then fetch the mirror and history with the right per-frame URLs. The
   // control load kicks its own frame/art refresh when the context first resolves,
@@ -629,7 +671,15 @@ async function start() {
   timers.add(climateTick, CLIMATE_MS);
   timers.add(garageTick, GARAGE_MS);
   timers.add(litterTick, LITTER_MS);
+  if (!PANEL_MODE) {
+    refreshMusicState();
+    timers.add(musicStateTick, MUSIC_STATE_MS);
+  }
+  if (musicCard) {
+    timers.add(() => musicCard.refreshStatus(), MUSIC_STATUS_MS);
+  }
   timers.add(refreshCalendars, FEED_POLL_MS);
+  timers.add(refreshMusicPins, FEED_POLL_MS);
   timers.start();
 
   // The URL hash is the screen and the chosen frame: Back, forward, and a shared
@@ -655,6 +705,9 @@ async function start() {
       requestStatus();
     }
     refreshHealth();
+    if (musicCard) {
+      musicCard.refreshStatus();
+    }
     refreshFrame();
     refreshFrameControl();
     refreshArt();
@@ -712,6 +765,7 @@ function navVisible() {
     climate: climateTabVisible(state.climate, state.climateProbed),
     garage: garageTabVisible(state.garage, state.garageProbed),
     litter: litterTabVisible(state.litter, state.litterProbed),
+    music: !state.musicProbed || state.musicVisible,
   };
 }
 
@@ -748,6 +802,7 @@ function showScreen(name) {
   }
   if (screen === "settings" && changed) {
     refreshCalendars();
+    refreshMusicPins();
   }
 }
 
@@ -864,6 +919,27 @@ function applyHash() {
   syncFrameView();
   syncGalleryFolder();
   syncViewer();
+  syncMusicView();
+}
+
+// Listen has music pages (#listen/album|playlist|artist/<id>). While one is open the rest
+// of Listen gives way to it; leaving it by the Back link returns to the same scroll.
+let lastMusicViewKey = "home:null";
+
+function syncMusicView() {
+  if (PANEL_MODE || !musicCard) {
+    return;
+  }
+  const onListen = state.screen === "listen";
+  const view = onListen ? musicView(window.location.hash) : { kind: "home", id: null };
+  // A "Play from the Mac instead?" question belongs to the page it was asked on.
+  const viewKey = `${view.kind}:${view.id}`;
+  if (viewKey !== lastMusicViewKey) {
+    lastMusicViewKey = viewKey;
+    musicFlows.cancel();
+  }
+  els.screens.listen.dataset.view = view.kind !== "home" && musicCard.visible() ? "music" : "main";
+  musicCard.show(view, { restoreScroll: onListen });
 }
 
 // Leaving the board editor with unsaved changes: every way out is a hash change (the Boards
@@ -1245,7 +1321,7 @@ function setRoomPower(id, next) {
   if (next && room && room.groupMuted && room.groupId) {
     sendControl(groupUnmuteRequest(room.groupId));
   }
-  sendControl(toggleRequest(id, next));
+  return sendControl(toggleRequest(id, next));
 }
 
 function onToggle(id) {
@@ -2579,7 +2655,41 @@ function updateNowPlayingCard(track) {
 
 // Back, play/pause and forward for the phone's Bluetooth playback. Hidden for
 // any other source. The play/pause icon follows the track's status.
+// Desktop: the same state on the bar at the top of the music section (view is null when the
+// Mac is not the source). The phone's copy is the now-playing card's own row.
+function renderMusicBar(view) {
+  els.musicMac.hidden = !view;
+  if (!view) {
+    els.musicMacError.hidden = true;
+    return;
+  }
+  els.musicShuffle.setAttribute("aria-pressed", view.shuffle ? "true" : "false");
+  els.musicRepeat.setAttribute("aria-pressed", view.repeat === "off" ? "false" : "true");
+  els.musicRepeat.setAttribute("aria-label", `Repeat ${view.repeat}`);
+  els.musicRepeat.dataset.mode = view.repeat;
+  els.musicUpNext.textContent = view.upNext ? `Up next: ${view.upNext}` : "";
+  els.musicUpNext.hidden = !view.upNext;
+}
+
 function renderPlaybackControls() {
+  const view = state.nowTrack ? nowTrackView(state.nowTrack, { music: state.music, nowMs: Date.now() }) : null;
+  if (view && view.transport === "mac") {
+    // The Mac is the source: the same three buttons, plus shuffle, repeat and Up next.
+    els.npAirplay.hidden = true;
+    els.npControls.hidden = false;
+    els.npPlayPause.dataset.state = view.playing ? "playing" : "paused";
+    els.npPlayPause.setAttribute("aria-label", view.playing ? "Pause" : "Play");
+    els.npMac.hidden = false;
+    els.npShuffle.setAttribute("aria-pressed", view.shuffle ? "true" : "false");
+    els.npRepeat.textContent = `Repeat ${view.repeat}`;
+    els.npUpNext.textContent = view.upNext ? `Up next: ${view.upNext}` : "";
+    els.npUpNext.hidden = !view.upNext;
+    renderMusicBar(view);
+    return;
+  }
+  els.npMac.hidden = true;
+  els.npMacError.hidden = true;
+  renderMusicBar(null);
   const controls = playbackControls(state.nowTrack);
   const transport = heroTransport(state.nowTrack, desktopMode);
   els.npAirplay.hidden = !transport.airplay;
@@ -2594,6 +2704,12 @@ function renderPlaybackControls() {
 // now-playing refresh settles the truth.
 function onPlayback(command) {
   const track = state.nowTrack;
+  if (track && macSource(track, state.music, Date.now())) {
+    haptics.playPause();
+    if (command === "playPause") musicFlows.playPause();
+    else musicFlows.control(command);
+    return;
+  }
   if (!track || track.source !== "bluetooth") return;
   haptics.playPause();
   if (command === "playPause") {
@@ -5597,6 +5713,172 @@ function litterClock(ms) {
 }
 
 let litterTicks = 0;
+
+// --------------------------------------------------------------------------- //
+// Music: the library of the Mac, under the rooms on Listen. The rules are in
+// music-model.js and the drawing and flows in music-card.js; this part supplies the
+// transport and the hooks. Phone and desktop only: the wall panel never builds it.
+// --------------------------------------------------------------------------- //
+
+async function musicGet(path) {
+  try {
+    const response = await fetch(path, { cache: "no-store" });
+    return { status: response.status, text: await response.text() };
+  } catch (_) {
+    return { status: 0, text: "" };
+  }
+}
+
+async function musicPost(path, body) {
+  try {
+    const { url, init } = apiRequest(path, body);
+    const response = await fetch(url, init);
+    return { status: response.status, text: await response.text() };
+  } catch (_) {
+    return { status: 0, text: "" };
+  }
+}
+
+const musicCard = PANEL_MODE
+  ? null
+  : createMusicCard({
+      doc: document,
+      get: musicGet,
+      post: musicPost,
+      host: {
+        // The guarded path: confirm before taking over a phone, rooms-off rule, one flight.
+        play: (body) => musicFlows.play(body),
+        playNext: (body) => musicFlows.playNext(body),
+        navigate: (hash) => {
+          window.location.hash = hash;
+        },
+        scrollY: () => window.scrollY,
+        scrollTo: (top) => window.scrollTo({ top, behavior: "auto" }),
+        visibilityChanged: (shown) => {
+          const changed = state.musicVisible !== shown || !state.musicProbed;
+          state.musicVisible = shown;
+          state.musicProbed = true;
+          if (musicSettings) {
+            musicSettings.setAvailable(shown);
+            refreshMusicPins();
+          }
+          if (changed) {
+            applyHash();
+          }
+        },
+      },
+      timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
+      now: () => Date.now(),
+    });
+
+// Settings > Favorite playlists (phone and desktop only). It shows while the music section
+// does, and a saved change reloads the favorites row on Listen.
+const musicSettings = PANEL_MODE
+  ? null
+  : createMusicSettings({
+      document,
+      get: musicGet,
+      post: musicPost,
+      onChanged: () => musicCard.reloadBrowse(),
+      timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
+    });
+
+function refreshMusicPins() {
+  if (PANEL_MODE || state.screen !== "settings") {
+    return;
+  }
+  musicSettings.refresh();
+}
+
+const musicFlows = createMusicFlows({
+  post: musicPost,
+  nowTrack: () => state.nowTrack,
+  music: () => state.music,
+  rooms: () => listenRooms(),
+  // The room list flags the room of the machine serving this page; none means no rule.
+  livingRoomId: () => livingRoomIdOf(state.config.rooms),
+  speakersDown: () => state.speakers === "down",
+  now: () => Date.now(),
+  applyMusic: (patch) => {
+    if (!state.music) return;
+    state.music = { ...state.music, ...patch };
+    renderPlaybackControls();
+  },
+  // True when the room was switched on: a failed request drops the speakers to "down".
+  setRoomPower: async (id, on) => {
+    await setRoomPower(id, on);
+    return state.speakers !== "down";
+  },
+  ui: {
+    confirm: (text) => {
+      els.mdConfirm.hidden = !text;
+      els.mdConfirmText.textContent = text || "";
+    },
+    notice: (text) => {
+      els.mdNotice.textContent = text || "";
+      els.mdNotice.hidden = !text;
+    },
+    error: (text) => {
+      const node = document.getElementById("md-error");
+      node.textContent = text || "";
+      node.hidden = !text;
+    },
+    macError: (text) => {
+      els.npMacError.textContent = text || "";
+      els.npMacError.hidden = !text;
+      els.musicMacError.textContent = text || "";
+      els.musicMacError.hidden = !text;
+    },
+  },
+  timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
+  afterSend: () => setTimeout(refreshMusicState, 400),
+});
+
+function wireMacControls() {
+  els.npShuffle.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.toggleShuffle();
+  });
+  els.musicShuffle.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.toggleShuffle();
+  });
+  els.musicRepeat.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.cycleRepeat();
+  });
+  els.npRepeat.addEventListener("click", () => {
+    haptics.playPause();
+    musicFlows.cycleRepeat();
+  });
+  els.mdConfirmPlay.addEventListener("click", () => musicFlows.confirm());
+  els.mdConfirmCancel.addEventListener("click", () => musicFlows.cancel());
+}
+
+// Read music-state.json. A 403, a 404 or a document that does not parse means there is
+// no Mac source; a failed read keeps what is known.
+async function refreshMusicState() {
+  let next;
+  try {
+    const response = await fetch("/music-state.json", { cache: "no-store" });
+    if (response.status === 403 || response.status === 404) next = null;
+    else if (!response.ok) return;
+    else next = parseMusicState(await response.text());
+  } catch (_) {
+    return;
+  }
+  state.music = next;
+  renderPlaybackControls();
+}
+
+let musicStateTicks = 0;
+
+function musicStateTick() {
+  musicStateTicks += 1;
+  if (macSource(state.nowTrack, state.music, Date.now()) || musicStateTicks % MUSIC_STATE_IDLE_EVERY === 0) {
+    refreshMusicState();
+  }
+}
 
 async function refreshLitter() {
   let doc = null;

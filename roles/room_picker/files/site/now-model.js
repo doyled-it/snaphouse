@@ -6,7 +6,17 @@
 export const AMBIENT_PAUSE_MS = 5 * 60 * 1000;
 export const ROOMS_RETURN_MS = 30 * 1000;
 
+import { macSource } from "./music-model.js";
+
 export const AIRPLAY_TEXT = "Control from the phone";
+
+const REPEAT_CYCLE = ["off", "all", "one"];
+
+// The repeat button: off, all, one, then off again.
+export function nextRepeat(repeat) {
+  const at = Math.max(0, REPEAT_CYCLE.indexOf(repeat));
+  return REPEAT_CYCLE[(at + 1) % REPEAT_CYCLE.length];
+}
 
 // A track's identity for the paused clock: title, artist and album.
 export function trackKey(track) {
@@ -36,13 +46,15 @@ export function ambientWanted(track, clock, nowMs, limitMs = AMBIENT_PAUSE_MS) {
 // What the Now playing screen shows. `phoneName` is the connected phone from the
 // Bluetooth devices list, or null. While the speakers cannot be read the screen
 // gives way to the Rooms view's banner, so the mode is "none".
-export function nowView(track, { phoneName = null, speakersDown = false } = {}) {
+export function nowView(track, { phoneName = null, speakersDown = false, music = null, nowMs } = {}) {
   if (!track || speakersDown) {
-    return { mode: "none", title: "", artist: "", art: null, paused: false, pausedLine: "", transport: "none", airplayText: "", playing: false };
+    return { mode: "none", title: "", artist: "", art: null, paused: false, pausedLine: "", transport: "none", airplayText: "", playing: false, shuffle: false, repeat: "off", upNext: "" };
   }
+  const fromMac = macSource(track, music, nowMs);
   const paused = track.status === "paused";
   let transport = "none";
-  if (track.source === "airplay") transport = "airplay";
+  if (fromMac) transport = "mac";
+  else if (track.source === "airplay") transport = "airplay";
   else if (track.source === "bluetooth" && track.controllable === true) transport = "buttons";
   return {
     mode: "track",
@@ -54,6 +66,9 @@ export function nowView(track, { phoneName = null, speakersDown = false } = {}) 
     transport,
     airplayText: transport === "airplay" ? AIRPLAY_TEXT : "",
     playing: !paused,
+    shuffle: fromMac && music.shuffle === true,
+    repeat: fromMac ? music.repeat : "off",
+    upNext: fromMac && music.upNext.length > 0 ? music.upNext[0].label : "",
   };
 }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveScreen, visibleTabs, TAB_LABELS } from "../../roles/room_picker/files/site/nav-model.js";
+import { resolveScreen, visibleTabs, TAB_LABELS, musicHash, musicView } from "../../roles/room_picker/files/site/nav-model.js";
 
 const none = { frame: false, climate: false };
 const withFrame = { frame: true, climate: false };
@@ -188,4 +188,32 @@ test("normalizeEditorHash sends an unknown frame in an editor hash to the select
   assert.equal(normalizeEditorHash(view, [], "office"), null);
   assert.equal(normalizeEditorHash(view, ["office"], null), "#frame/office/boards/desk");
   assert.equal(normalizeEditorHash(view, ["office", "bedroom"], "nightstand"), "#frame/office/boards/desk", "a selection that is not a known frame is not used");
+});
+
+test("#listen/album|playlist|artist/<id> keep the Listen screen with the id", () => {
+  const id = "0123456789ABCDEF";
+  for (const kind of ["album", "playlist", "artist"]) {
+    assert.deepEqual(resolveScreen(`#listen/${kind}/${id}`, none), { screen: "listen", hash: `#listen/${kind}/${id}` });
+  }
+});
+
+test("a malformed or unknown music sub-route is plain Listen", () => {
+  assert.deepEqual(resolveScreen("#listen/album/not-an-id", none), { screen: "listen", hash: "#listen" });
+  assert.deepEqual(resolveScreen("#listen/song/0123456789ABCDEF", none), { screen: "listen", hash: "#listen" });
+  assert.deepEqual(resolveScreen("#listen/album/0123456789ABCDEF/x", none), { screen: "listen", hash: "#listen" });
+});
+
+test("a music sub-route falls back to Listen once the section is known to be hidden", () => {
+  const id = "0123456789ABCDEF";
+  assert.deepEqual(resolveScreen(`#listen/album/${id}`, { music: false }), { screen: "listen", hash: "#listen" });
+  assert.equal(resolveScreen(`#listen/album/${id}`, { music: true }).hash, `#listen/album/${id}`);
+});
+
+test("musicView and musicHash round trip", () => {
+  const id = "0123456789ABCDEF";
+  assert.deepEqual(musicView(`#listen/playlist/${id}`), { kind: "playlist", id });
+  assert.deepEqual(musicView("#listen"), { kind: "home", id: null });
+  assert.deepEqual(musicView("#gallery/album/0123456789ABCDEF"), { kind: "home", id: null });
+  assert.equal(musicHash("album", id), `#listen/album/${id}`);
+  assert.equal(musicHash("album", "bad"), "#listen");
 });
