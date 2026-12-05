@@ -30,7 +30,7 @@ hub = [
     # sha. To re-pin (for example to the squash merge commit, or after
     # tools/check-render-pin.py reports the render files are behind main), edit
     # the sha here and run `uv lock --upgrade-package nightstand`.
-    "nightstand @ git+https://github.com/doyled-it/nightstand@6d8ad9ffa78b9ba68eb56a2c49275c203869f13b",
+    "nightstand @ git+https://github.com/doyled-it/nightstand@cad2f0ae85293a42749b2a3116c965ad8138f130",
 ]
 
 # This project is not built or installed as a package. The CLI lives in bin/
