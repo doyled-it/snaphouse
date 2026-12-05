@@ -481,6 +481,8 @@ def test_bluetooth_output_snapclient_restarts_with_bluealsa_but_is_not_started_b
     unit = _render(SNAPCLIENT_DROPIN, "house", hub_address="")
     keys = _unit_keys(unit, "Unit")
     assert keys["PartOf"] == ["bluealsa.service"]
+    # Start order: snapclient must not open the PCM before BlueALSA is up.
+    assert "bluealsa.service" in keys.get("After", [])
     # keepalive owns snapclient's start; no Wants/Requires/BindsTo may start it.
     assert not {"Wants", "Requires", "BindsTo"} & set(keys)
     assert keys["StartLimitIntervalSec"] == ["0"]
