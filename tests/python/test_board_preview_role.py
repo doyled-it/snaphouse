@@ -185,6 +185,23 @@ def test_digest_list_names_boardpreview_and_restarts_its_own_service():
     assert tasks[0]["when"] == "common_systemd_init"
 
 
+def test_lock_file_change_restarts_the_preview_service():
+    # The renderer is the nightstand package pinned in uv.lock. A pin bump changes no
+    # snaphouse module, so the module digest alone left the old code running in memory.
+    tasks = [
+        t for t in _find("copy")
+        if "/opt/snaphouse/uv.lock" in str(_module(t)[1].get("content", ""))
+    ]
+    assert len(tasks) == 1
+    task = tasks[0]
+    assert _module(task)[1]["dest"] == "/etc/snaphouse/boardpreview-lock.sha1"
+    assert task["notify"] == "Restart the board preview service"
+    assert task["when"] == "common_systemd_init"
+    names = [t["name"] for t in _tasks()]
+    flush = next(i for i, t in enumerate(_tasks()) if _module(t)[0].endswith("meta"))
+    assert names.index(task["name"]) < flush
+
+
 def test_verify_check_is_installed_with_one_static_dest_line():
     text = (ROLE / "tasks/main.yml").read_text()
     assert len(re.findall(r"^\s+dest: /etc/snaphouse/verify.d/board_preview\.sh$", text, re.M)) == 1
