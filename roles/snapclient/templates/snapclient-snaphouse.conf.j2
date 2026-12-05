@@ -39,6 +39,10 @@
 {% if host.output.kind == 'bluetooth' %}
 [Unit]
 StartLimitIntervalSec=0
+# snapclient holds the speaker's BlueALSA PCM, so it restarts when bluealsa does
+# (which follows bluetoothd). PartOf only restarts a running unit and never
+# starts one, so keepalive still owns when snapclient runs.
+PartOf=bluealsa.service
 
 {% endif %}
 [Service]

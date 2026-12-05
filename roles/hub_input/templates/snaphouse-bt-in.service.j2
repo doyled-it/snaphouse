@@ -21,6 +21,9 @@ Description=snaphouse Bluetooth input (A2DP to the Snapcast loopback)
 # bluealsa exposes the A2DP PCMs; snd-aloop provides the loopback sink.
 After=bluealsa.service sound.target
 Wants=bluealsa.service
+# bluealsa-aplay holds a BlueALSA PCM. Restart with bluealsa (itself restarted with
+# bluetoothd) so it never plays through a stale session.
+PartOf=bluealsa.service
 
 [Service]
 Type=simple

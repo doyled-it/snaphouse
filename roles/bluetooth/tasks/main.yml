@@ -198,6 +198,26 @@
     mode: "0644"
   notify: Reload udev rules
 
+# Nothing else brings bluetoothd back after a crash (the stock unit has no
+# Restart=; only a D-Bus activation by the next caller did). With this it comes
+# back in seconds, and the PartOf chain restarts bluealsa and its PCM holders.
+- name: Ensure the bluetooth drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/bluetooth.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Restart bluetoothd after a crash
+  ansible.builtin.copy:
+    src: bluetooth-restart.conf
+    dest: /etc/systemd/system/bluetooth.service.d/snaphouse.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for bluetooth
+
 - name: Ensure the bluealsa drop-in directory exists
   ansible.builtin.file:
     path: /etc/systemd/system/bluealsa.service.d

@@ -9,6 +9,14 @@
 
   The leading empty ExecStart= is required so systemd drops the packaged command
   before appending ours.
+
+  PartOf=bluetooth.service restarts bluealsa whenever bluetoothd restarts, by an
+  explicit restart or by the automatic restart after a crash (see
+  bluetooth-restart.conf). bluealsa keeps its BlueZ session across a bluetoothd
+  crash otherwise, and after one the hub's snapclient resynced about once a second
+  on phone audio until bluealsa was restarted by hand. PartOf, not BindsTo: BindsTo
+  would leave bluealsa stopped after a crash. The restart only flows down the
+  chain (bluetooth, bluealsa, the units that hold its PCMs), never back up.
 #}
 {% set profiles = [] %}
 {% if bt_receive_adapter is defined and bt_receive_adapter | length > 0 %}
@@ -17,6 +25,10 @@
 {% if snaphouse_hosts[snaphouse_host].output.kind == 'bluetooth' %}
 {% set _ = profiles.append('a2dp-source') %}
 {% endif %}
+[Unit]
+After=bluetooth.service
+PartOf=bluetooth.service
+
 [Service]
 ExecStart=
 ExecStart=/usr/bin/bluealsa{% for profile in profiles %} -p {{ profile }}{% endfor %}

@@ -402,3 +402,96 @@ def test_avrcp_keys_listener_restarts_when_its_modules_change():
     assert handler["ansible.builtin.systemd_service"] == {"name": "snaphouse-avrcp-keys.service", "state": "restarted"}
     assert handler["when"] == "common_systemd_init"
     assert "service" in handler["tags"]
+
+
+# --- Restart chain (bluetoothd -> bluealsa -> PCM holders) ---------------------
+#
+# A bluetoothd crash left bluealsa running on a stale BlueZ session, and the hub's
+# snapclient then resynced about once a second on phone audio. The chain below
+# restarts every unit that holds a BlueALSA PCM whenever bluetoothd restarts.
+
+BLUETOOTH_DROPIN = REPO / "roles/bluetooth/files/bluetooth-restart.conf"
+BLUEALSA_PROFILES = "roles/bluetooth/templates/bluealsa-profiles.conf.j2"
+SNAPCLIENT_DROPIN = "roles/snapclient/templates/snapclient-snaphouse.conf.j2"
+
+
+def _unit_keys(text: str, section: str) -> dict[str, list[str]]:
+    """Directives of one [section] of a unit file, as key -> values."""
+    keys: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+        elif current == section and "=" in line and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            keys.setdefault(key.strip(), []).append(value.strip())
+    return keys
+
+
+def _render(template: str, host: str, **extra) -> str:
+    hosts = yaml.safe_load((REPO / "vars/hosts.yml").read_text())["snaphouse_hosts"]
+    env = Environment(loader=FileSystemLoader(str(REPO)), undefined=StrictUndefined)
+    return env.get_template(template).render(
+        snaphouse_hosts=hosts, snaphouse_host=host, **extra
+    )
+
+
+def test_bluetooth_dropin_restarts_bluetoothd_after_a_crash():
+    unit = BLUETOOTH_DROPIN.read_text()
+    service = _unit_keys(unit, "Service")
+    assert service["Restart"] == ["on-failure"]
+    assert int(service["RestartSec"][0]) >= 2
+    # The default start limit stays on, so a crash loop ends and verify reports it.
+    assert "StartLimitIntervalSec" not in _unit_keys(unit, "Unit")
+
+
+def test_bluetooth_dropin_is_installed_with_a_reload_by_the_role():
+    task = next(
+        t
+        for t in _tasks()
+        if _module(t)[1].get("dest")
+        == "/etc/systemd/system/bluetooth.service.d/snaphouse.conf"
+    )
+    assert "Reload systemd for bluetooth" in task["notify"]
+    # A changed drop-in must not restart bluetoothd by itself; the reload is enough.
+    assert "Restart bluetooth" not in task["notify"]
+
+
+def test_bluealsa_is_part_of_bluetooth_service_on_every_bluetooth_host():
+    for host in ("house", "nightstand"):
+        unit = _render(
+            BLUEALSA_PROFILES,
+            host,
+            bt_receive_adapter="hci1" if host == "house" else "",
+        )
+        keys = _unit_keys(unit, "Unit")
+        assert keys["PartOf"] == ["bluetooth.service"]
+        assert "bluetooth.service" in keys["After"][0]
+        # PartOf only: BindsTo would leave bluealsa stopped after a bluetoothd crash.
+        assert "BindsTo" not in keys
+
+
+def test_bt_input_restarts_with_bluealsa():
+    keys = _unit_keys(render_bt_in_service(), "Unit")
+    assert keys["PartOf"] == ["bluealsa.service"]
+
+
+def test_bluetooth_output_snapclient_restarts_with_bluealsa_but_is_not_started_by_it():
+    unit = _render(SNAPCLIENT_DROPIN, "house", hub_address="")
+    keys = _unit_keys(unit, "Unit")
+    assert keys["PartOf"] == ["bluealsa.service"]
+    # keepalive owns snapclient's start; no Wants/Requires/BindsTo may start it.
+    assert not {"Wants", "Requires", "BindsTo"} & set(keys)
+    assert keys["StartLimitIntervalSec"] == ["0"]
+
+
+def test_wired_snapclient_has_no_bluealsa_dependency():
+    unit = _render(SNAPCLIENT_DROPIN, "office", hub_address="")
+    assert "bluealsa" not in unit.replace("bluealsa alias", "")
+
+
+def test_restart_chain_has_no_cycle():
+    # bluetooth -> bluealsa -> {bt-in, snapclient}: PartOf edges only point up
+    # the chain, and nothing in the chain is PartOf a unit below it.
+    assert "PartOf" not in _unit_keys(BLUETOOTH_DROPIN.read_text(), "Unit")
