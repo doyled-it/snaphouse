@@ -29,8 +29,9 @@ hub = [
     # The live board preview renders with nightstand's own code, pinned by git
     # sha. To re-pin (for example to the squash merge commit, or after
     # tools/check-render-pin.py reports the render files are behind main), edit
-    # the sha here and run `uv lock --upgrade-package nightstand`.
-    "nightstand @ git+https://github.com/doyled-it/nightstand@cad2f0ae85293a42749b2a3116c965ad8138f130",
+    # the sha here and run `uv lock --upgrade-package nightstand`. The current pin is
+    # nightstand #75 (the night weather icon and the outlined Claude title).
+    "nightstand @ git+https://github.com/doyled-it/nightstand@7d39ef4139e84dad1f93d4e6bb30718b4dd68c29",
 ]
 
 # This project is not built or installed as a package. The CLI lives in bin/
