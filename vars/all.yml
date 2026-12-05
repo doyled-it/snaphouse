@@ -130,6 +130,11 @@ backlight_local_port: 8784
 # 8781 art admin, 8782 pairing, 8783 homebody, 8784 backlight; boards takes 8785.
 boards_port: 8785
 
+# The hub's loopback port for the music service (hub_music role, snaphouse-music.service):
+# the Apple Music API nginx proxies at /api/music/. Bound to 127.0.0.1 only. Boards takes
+# 8785; music takes 8786.
+music_port: 8786
+
 # Pinned Snapcast release. Chosen as the newest release (v0.35.0, 2026-03-10) that
 # supports everything the hub needs: the meta stream (meta:// priority/merge
 # source), the airplay source with track metadata and cover art, and stream

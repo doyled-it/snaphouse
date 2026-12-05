@@ -1,0 +1,87 @@
+# Managed by snaphouse (hub_music role). Do not edit by hand.
+#
+# The music service on the LAN, served by the server block the web role owns (this drops
+# into /etc/nginx/snaphouse.d). LAN only: there is no inbound access from the internet
+# (AGENTS.md), and the one Cloudflare tunnel must never reach the library or its covers.
+# $snaphouse_origin is the http-level map from homebody_bootstrap (home or tunnel; a
+# missing or odd value means tunnel), so a host with this role must also run
+# homebody_bootstrap (a test pins it).
+#
+#   /api/music/                  the page and helper API, proxied to the loopback service.
+#                                X-Snaphouse-Origin is always set here, overwriting anything
+#                                the client sent; the service answers 403 to anything but
+#                                "home". The port is pinned in vars/all.yml (music_port).
+#   /api/music/helper/poll       the Mac's long poll: the service holds it up to 25 s.
+#   /api/music/helper/index      the library index, up to 32 MB over a slow link.
+#   /api/music/helper/cover/     one cover, at most 200 KB.
+#   /music-state.json            the state document the service publishes.
+#   /music-covers/<hash>.jpg     the cover files. The service does no origin check on the
+#                                files it writes, so nginx does it here (home only).
+# The helper secret travels in X-Snaphouse-Music and is checked by the service; nginx
+# never sees it in a variable, never logs it and never rewrites it.
+location /api/music/ {
+    proxy_pass http://127.0.0.1:{{ music_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    proxy_read_timeout 30s;
+    client_max_body_size 64k;
+}
+
+# The service holds a poll up to 25 s, so the read timeout sits above that. Buffering is
+# off so a reply that arrives early is not held back.
+location = /api/music/helper/poll {
+    proxy_pass http://127.0.0.1:{{ music_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    proxy_read_timeout 40s;
+    proxy_buffering off;
+    client_max_body_size 64k;
+}
+
+# A full index is up to 32 MB. nginx buffers the whole body before it opens the upstream
+# (client_body_timeout is the gap between two reads, not a total), so the service's own
+# 120 s body deadline only covers the fast loopback copy. The read timeout is the time the
+# service may take to parse and store it after that.
+location = /api/music/helper/index {
+    proxy_pass http://127.0.0.1:{{ music_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    client_max_body_size 32m;
+    client_body_timeout 120s;
+    proxy_read_timeout 130s;
+}
+
+location /api/music/helper/cover/ {
+    proxy_pass http://127.0.0.1:{{ music_port }};
+    proxy_set_header Host $host;
+    proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    proxy_read_timeout 30s;
+    client_max_body_size 256k;
+}
+
+location = /music-state.json {
+    if ($snaphouse_origin != home) {
+        return 403;
+    }
+    alias /var/lib/snaphouse/public/music/music-state.json;
+    default_type application/json;
+    add_header Cache-Control "no-cache";
+}
+
+# Only a 40 hex name ending in .jpg is served; anything else under /music-covers/ falls
+# through to the room picker's own location, which has no such file. No autoindex.
+location ~ "^/music-covers/([0-9a-f]{40}\.jpg)$" {
+    if ($snaphouse_origin != home) {
+        return 403;
+    }
+    alias /var/lib/snaphouse/public/music/covers/$1;
+    default_type image/jpeg;
+    add_header Cache-Control "public, max-age=86400";
+}
+
+# The public music directory sits under the web root, so without this a host that lacked
+# room_picker's `location /` (whose own root is elsewhere) would serve /music/... with no
+# origin check. Nothing is meant to be served from /music/ by path, so deny it outright.
+location ^~ /music/ {
+    return 404;
+}

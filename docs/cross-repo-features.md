@@ -1130,6 +1130,100 @@ hub's `homebody-update` path restarts `homebody-matter homebody`, the same unit 
 installs. The on-device check `homebody_status.sh` needs the unit active and `/homebody.json` served
 as a JSON object (it retries 45 s for the first write, then fails naming the missing part).
 
+## Music (hub service and Mac helper)
+
+Design: `docs/superpowers/specs/2026-12-04-apple-music-hub-design.md`. Apple Music from the house page: a helper on the Mac
+mini (signed Swift host plus a stdlib Python child) uploads a library index and covers to the hub, long-polls the hub for
+commands and reports player state. The hub service `snaphouse-music` (role `hub_music`, hub only) stores the index, answers
+browse and search from its own copy, relays commands and refuses them at once when the helper is not polling. Nothing
+listens on the Mac. There is no wake: the Mac is kept awake, and an unreachable Mac shows a clear message.
+
+**Origin.** Every route below, reads and static files included, needs `X-Snaphouse-Origin: home` (nginx sets it from the
+homebody `$snaphouse_origin` map and always overwrites it; a missing header means the tunnel and gets 403
+`{"error": "Music can only be used from the home Wi-Fi.", "code": "home_only"}`). Page writes also need
+`X-Snaphouse: 1`. Helper routes need `X-Snaphouse-Music: <secret>`; a missing and a wrong secret get the same 403, no
+secret file on the hub reads as not set up and answers 404, and after 5 wrong secrets within a minute every helper route
+answers 429 for the rest of that minute (a request with no secret header is never counted).
+
+**Ids.** Music persistent IDs, 16 uppercase hex characters (`^[0-9A-F]{16}$`). Albums and playlists share the id space; the
+route says which. A `cover` is `/music-covers/<hash>.jpg` or null.
+
+- `Album` = `{"id", "title", "artist", "year": int|null, "cover": str|null, "added": iso|null, "played": iso|null}`.
+- `Playlist` = `{"id", "name", "track_count": int, "cover": str|null, "pinned": bool}`.
+- `Track` = `{"id", "n": int, "title", "artist", "seconds": int}`.
+
+**Page routes** (GET reads; POST writes carry `X-Snaphouse: 1`):
+
+| Route | Reply |
+|---|---|
+| `GET /api/music/status` | `{"helper": {"online": bool, "last_seen_s": int or null}, "indexed": bool, "rev": int}` |
+| `GET /api/music/home` | `{"recent_played": [Album], "recent_added": [Album], "pinned": [Playlist]}`, each at most 20 |
+| `GET /api/music/search?q=<text>` | `{"albums": [Album], "artists": [{"id", "name", "album_count"}], "playlists": [Playlist]}`, each at most 24. `q` is trimmed, at most 80 characters, matched literally, case and accent insensitive, every token a word prefix. Empty gives three empty lists. |
+| `GET /api/music/playlists` | `{"playlists": [Playlist]}` |
+| `GET /api/music/albums/<id>` and `GET /api/music/playlists/<id>` | `{"id", "title", "subtitle", "cover", "tracks": [Track]}`; unknown id is 404 |
+| `GET /api/music/artists/<id>` | `{"name", "albums": [Album]}` |
+| `POST /api/music/pinned` `{"ids": [str]}` | `{"pinned": [Playlist]}`; at most 12, playlist ids only, else 400 |
+| `POST /api/music/command` | waits at most 8 s for the helper's ack, then `200 {"ok": true}` or `{"error": "<sentence>", "code": "<code>"}` |
+| `GET /music-state.json` | the state document below; `Cache-Control: no-cache` |
+| `GET /music-covers/<hash>.jpg` | the cover; `Cache-Control: public, max-age=86400` |
+
+Command bodies: `{"action": "play", "kind": "album"|"playlist", "id", "track": id|null, "shuffle": bool}`,
+`{"action": "play_next", "kind", "id"}`, `{"action": "pause"|"resume"|"next"|"previous"|"clear_queue"}`,
+`{"action": "shuffle", "on": bool}`, `{"action": "repeat", "mode": "off"|"all"|"one"}`. One command is pending at a
+time; a newer one replaces it and the older request gets 409 `superseded`, which the page ignores.
+
+Command errors (sentence is shown as written; the code never is): 503 `helper_offline` "The Mac is not responding.",
+504 `helper_timeout` "The Mac did not answer. Try again.", 409 `not_found` "That is no longer in the library.", 409
+`output_missing` "The house speakers are not available to the Mac.", 409 `mac_busy` "The Mac could not do that right
+now.", 400 `bad_request`, 403 `home_only`.
+
+**State document** (`music-state.json`, written by the hub from the helper's last state post):
+`{"version": 1, "online": bool, "updated_at": iso, "playing": bool, "paused": bool, "shuffle": bool, "repeat":
+"off"|"all"|"one", "track": {"id": str|null, "position_s": number, "duration_s": number}|null, "context": {"kind", "id"}|null,
+"up_next": [{"kind", "id", "label"}]}`. `online` is true while the last poll is under 45 s old; when false every other
+field is cleared. The page treats the source as the Mac when `online && playing` and `now-playing.json` has `source` `airplay`;
+title, artist, cover, position and play history still come from the AirPlay metadata path, which is unchanged.
+
+**Helper routes** (secret header):
+
+| Route | Notes |
+|---|---|
+| `GET /api/music/helper/poll?after=<seq>` | holds up to 25 s, `{"commands": [{"seq": int, <command body>}]}`; each poll refreshes `last_seen_s` |
+| `POST /api/music/helper/ack` `{"seq", "ok": bool, "code": str or null}` | the code is one of the command error codes above |
+| `POST /api/music/helper/state` | the state document's fields without `version`, `online`, `updated_at`; at most 16 KB |
+| `GET /api/music/helper/rev` | `{"rev": int}` |
+| `POST /api/music/helper/index` | `{"mode": "full"|"delta", "base_rev": int|null, "albums": [IndexAlbum], "removed_albums": [id], "playlists": [IndexPlaylist], "removed_playlists": [id]}` gives `{"rev": int}`; a delta whose `base_rev` is not the hub's rev gets 409 `resync`; at most 32 MB |
+| `PUT /api/music/helper/cover/<hash>` | JPEG at most 200 KB; `<hash>` is 40 hex, the SHA-1 of the body, checked by the hub |
+
+**Other errors.** Every refusal is `{"error": "<sentence>", "code": "<code>"}`: 400 `bad_request` (a malformed or oversize
+body, a missing `Content-Length`, a body that arrives too slowly; the sentence names the problem and never echoes the
+body), 403 `forbidden` "That request is not allowed." (a missing or wrong helper secret, the same body for both, and a
+missing `X-Snaphouse: 1` on a page write), 404 `not_found` "Not found." (an unknown route or id), 404 `not_set_up` "Music
+is not set up." (a helper route while no secret exists on the hub), 405 `method_not_allowed` "That method is not allowed
+here.", 429 `limited` "Too many tries. Wait a minute." and 500 `error` "Something went wrong.". The page shows the
+sentence and never the code.
+
+**Helper timing.** The hub marks the Mac offline after 45 s without a poll, and a full index upload can take up to 120 s,
+so the helper must keep polling while it uploads a large index (the poll runs on its own thread, never queued behind the
+upload). It uploads covers before the index and never in parallel with it, so an index never names a cover the hub has
+not stored; the hub deletes cover files no index entry names once an index is accepted.
+
+`IndexAlbum` = `Album` plus `"cover_hash": str|null` and `"tracks": [Track]`. `IndexPlaylist` = `Playlist` without `pinned`,
+plus `"cover_hash"` and `"tracks": [Track]`. Pinned playlists are a house setting stored on the hub (`pinned.json`), never in
+the index.
+
+**Privacy.** The index is personal data. It lives in `/var/lib/snaphouse/music/` (0700, the `music` user); covers are
+served from `/var/lib/snaphouse/public/music/covers/`. Logs and error bodies carry counts, ids, status codes and the fixed
+codes above, never a title, an artist, a playlist name or the secret. The secret is separate from the Claude feed secret and
+is created with `snaphouse music setup` (shown once, on a terminal), replaced with `snaphouse music rotate`.
+
+**Mac helper.** `tools/mac-music/`, installed by the owner by hand (never from an agent session). The launchd program is a
+small signed Swift host (bundle id `app.snaphouse.music-host`) that reads the library with iTunesLibrary and runs Music
+scripts, and spawns the Python helper as its child over a pipe. The host is rebuilt only when its source changes, because an
+ad hoc signature is tied to the binary and a rebuild asks the owner to allow it again. Play next is a queue the helper
+keeps itself (no playlist is added to the owner's library): it starts the next queued item when the current one ends,
+which never happens while repeat is on.
+
 ## Feature type to surface
 
 | Change | snaphouse | nightstand |

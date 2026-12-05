@@ -1,0 +1,129 @@
+---
+# The hub's music service (design: docs/superpowers/specs/2026-12-04-apple-music-hub-design.md).
+# One loopback service, snaphouse-music, that keeps the owner's Apple Music library index
+# (personal data), relays commands to the Mac helper and publishes music-state.json and the
+# cover files. LAN only; there is no inbound access from the internet (AGENTS.md). nginx
+# tells it where each request came from (X-Snaphouse-Origin, from homebody_bootstrap's map),
+# so this role must only run on a host that also runs homebody_bootstrap (a test pins it).
+#
+# Nothing identifying lives in this role. The helper secret is created on the hub by
+# `snaphouse music setup` and never touched here.
+
+- name: Create the music group
+  ansible.builtin.group:
+    name: music
+    system: true
+
+- name: Create the music user
+  # A system account with no login. It owns the private state directory and its own
+  # public subdirectory only; the shared public root is never chowned from here.
+  ansible.builtin.user:
+    name: music
+    group: music
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/snaphouse/music
+    create_home: false
+
+- name: Create the private music state directory
+  # Holds the library index and the helper secret. Only the service user can enter it.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/music
+    state: directory
+    # The music user owns this directory, so no root task here may follow a link it plants.
+    follow: false
+    owner: music
+    group: music
+    mode: "0700"
+
+- name: Create the public music directory
+  # music-state.json and covers/ live here, world-readable so nginx (www-data) can serve them.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/public/music
+    state: directory
+    follow: false
+    owner: music
+    group: music
+    mode: "0755"
+
+- name: Create the public covers directory
+  # The unit's UMask=0077 would make the service create this 0700, and nginx (www-data)
+  # could not enter it, so every cover would answer 403. The service also chmods it.
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/public/music/covers
+    state: directory
+    follow: false
+    owner: music
+    group: music
+    mode: "0755"
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the music service unit
+  ansible.builtin.template:
+    src: snaphouse-music.service.j2
+    dest: /etc/systemd/system/snaphouse-music.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for hub_music
+    - Restart the music service
+
+- name: Proxy the music API and serve the state and cover files through nginx
+  # Drops into the web role's include dir as its own file.
+  ansible.builtin.template:
+    src: music.conf.j2
+    dest: /etc/nginx/snaphouse.d/music.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_music
+
+- name: Install the music service verify check
+  ansible.builtin.copy:
+    src: verify.d/music_service.sh
+    dest: /etc/snaphouse/verify.d/music_service.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# The service runs its code in place from /opt/snaphouse, so restart it when its
+# modules change on a self-update. musicservice.py is the service, musicstore.py the index
+# store, musicauth.py the helper secret and limiter (music.py is the CLI and runs on demand).
+# Gated on the on-device checkout (absent in the CI container).
+- name: Record the music module digests so the service restarts when they change
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', '/opt/snaphouse/lib/snaphouse/' ~ item) | hash('sha1') }}\n"
+    dest: "/etc/snaphouse/{{ item | replace('.py', '') }}.sha1"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - musicstore.py
+    - musicauth.py
+    - musicservice.py
+  when: common_systemd_init
+  notify: Restart the music service
+
+# Reload nginx and systemd now if their config changed, so the proxy and the unit are
+# live before `snaphouse verify` runs at the end of this apply. Every handler is gated
+# on systemd, so this is a no-op in the CI container.
+- name: Reload services now if their config changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the music service
+  ansible.builtin.systemd_service:
+    name: snaphouse-music.service
+    enabled: true
+    state: started
+  # Only on a real systemd host; the CI container has no running init.
+  when: common_systemd_init
+  tags:
+    - service
