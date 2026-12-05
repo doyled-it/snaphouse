@@ -137,7 +137,7 @@ music_port: 8786
 
 # The live board preview service (hub_boards role, snaphouse-board-preview.service):
 # nginx proxies the exact route /api/board-preview to it. Bound to 127.0.0.1 only.
-board_preview_port: 8786
+board_preview_port: 8787
 
 # Pinned Snapcast release. Chosen as the newest release (v0.35.0, 2026-03-10) that
 # supports everything the hub needs: the meta stream (meta:// priority/merge

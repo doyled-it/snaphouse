@@ -47,7 +47,7 @@ from snaphouse import boardspec
 
 _log = logging.getLogger("snaphouse.boardpreview")
 
-DEFAULT_PORT = 8786
+DEFAULT_PORT = 8787
 ROUTE = "/api/board-preview"
 MAX_BODY_BYTES = 4096
 READ_DEADLINE_S = 5.0

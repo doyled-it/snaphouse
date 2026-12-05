@@ -64,7 +64,7 @@ def _find(module_suffix: str, **match) -> list[dict]:
 
 
 def test_port_is_pinned_and_distinct():
-    assert PORT == 8786
+    assert PORT == 8787
     others = {v for k, v in _vars().items() if k.endswith("_port") and k != "board_preview_port" and isinstance(v, int)}
     assert PORT not in others | {8781, 8782, 8783, 8784, 8785}
 
@@ -162,7 +162,7 @@ def test_nginx_template_takes_the_port_from_vars():
     conf = _code(_render(NGINX_TEMPLATE))
     assert str(PORT) in conf
     raw = (REPO / NGINX_TEMPLATE).read_text()
-    assert "{{ board_preview_port }}" in raw and "8786" not in raw
+    assert "{{ board_preview_port }}" in raw and "8787" not in raw
 
 
 def test_role_installs_the_unit_and_enables_it_on_real_systemd_only():

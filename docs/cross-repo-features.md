@@ -867,7 +867,7 @@ the two calendar hosts only, up to 3 redirects, each only to those hosts, no coo
 installed from the pinned git commit in the hub extra of `pyproject.toml`; the hub never copies its drawing code.
 
 - **Route.** `POST /api/board-preview` (nginx `location = /api/board-preview`, `client_max_body_size 4k`, 10 s
-  proxy read timeout, to the loopback service on `board_preview_port`, 8786). Any other path is 404, any other
+  proxy read timeout, to the loopback service on `board_preview_port`, 8787). Any other path is 404, any other
   method 405 with `Allow: POST`.
 - **Request headers.** `X-Snaphouse-Origin` (set by nginx from the origin map, always overwritten) must be exactly
   `home`; `X-Snaphouse: 1` is the guard; `Content-Length` is required.

@@ -1371,7 +1371,7 @@ its own `boards` system user, hardened by systemd (`ProtectSystem=strict`, writa
 The hub draws an unsaved board draft the way the frame would, from live data, for the Boards editor (design:
 `docs/superpowers/specs/2026-12-04-board-real-preview-design.md`, contract in `docs/cross-repo-features.md`,
 "Board preview"). `snaphouse-board-preview` (`lib/snaphouse/boardpreview.py`, role `hub_boards`, hub only) is a
-stdlib loopback HTTP service on `board_preview_port` (8786, `vars/all.yml`, shared by the unit and nginx) behind
+stdlib loopback HTTP service on `board_preview_port` (8787, `vars/all.yml`, shared by the unit and nginx) behind
 `location = /api/board-preview`. It must not import `snaphouse.boards`, so the secrets module is never linked into
 it. The drawing is nightstand's `render_preview`, installed from a git sha in the `hub` extra of `pyproject.toml`.
 
