@@ -315,3 +315,60 @@
     owner: root
     group: root
     mode: "0644"
+
+# Onboard Bluetooth off, for a host whose inventory entry sets
+# onboard_bluetooth: false (vars/hosts.yml; the office Pi, whose Wi-Fi shares its
+# radio and antenna with Bluetooth, see the comment there). A host that does not
+# set it keeps Bluetooth: default(true). The Pi boot file is checked first, so a
+# machine without /boot/firmware (the hub) never runs these tasks. The bare line
+# is removed before the managed block is written, so a hand-edited card and a
+# fresh card end with the same config.txt.
+- name: Check whether this machine has the Raspberry Pi boot config
+  ansible.builtin.stat:
+    path: /boot/firmware/config.txt
+  register: common_boot_config
+  tags:
+    - hardware
+
+- name: Check whether this machine has the hciuart Bluetooth unit
+  ansible.builtin.stat:
+    path: /lib/systemd/system/hciuart.service
+  register: common_hciuart_unit
+  tags:
+    - hardware
+
+- name: Remove the hand-added bare disable-bt line from config.txt
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/config.txt
+    regexp: '^dtoverlay=disable-bt$'
+    state: absent
+  when: >-
+    not (snaphouse_hosts[snaphouse_host].onboard_bluetooth | default(true) | bool)
+    and common_boot_config.stat.exists | default(false)
+  tags:
+    - hardware
+
+- name: Turn off the onboard Bluetooth overlay in a managed block
+  ansible.builtin.blockinfile:
+    path: /boot/firmware/config.txt
+    marker: "# {mark} snaphouse onboard bluetooth"
+    block: |
+      [all]
+      dtoverlay=disable-bt
+  when: >-
+    not (snaphouse_hosts[snaphouse_host].onboard_bluetooth | default(true) | bool)
+    and common_boot_config.stat.exists | default(false)
+  tags:
+    - hardware
+
+- name: Disable and stop the onboard Bluetooth UART service
+  ansible.builtin.systemd:
+    name: hciuart.service
+    enabled: false
+    state: stopped
+  when: >-
+    not (snaphouse_hosts[snaphouse_host].onboard_bluetooth | default(true) | bool)
+    and common_hciuart_unit.stat.exists | default(false)
+  tags:
+    - hardware
+    - service
