@@ -3,13 +3,13 @@
 # The boards service on the LAN, served by the server block the web role owns (this
 # drops into /etc/nginx/snaphouse.d). LAN only: there is no inbound access from the
 # internet (AGENTS.md), and the one Cloudflare tunnel must never reach either route.
-# $snaphouse_origin is the http-level map from homebody_bootstrap (home or tunnel; a
+# $snaphouse_origin is the http-level map from homebody_bootstrap (home, member or tunnel; a
 # missing or odd value means tunnel), so a host with this role must also run
 # homebody_bootstrap (a test pins it).
 #
 #   /api/boards/        the calendar settings API, proxied to the loopback service.
 #                       X-Snaphouse-Origin is always set here, overwriting anything the
-#                       client sent; the service answers 403 to anything but "home".
+#                       client sent; the service answers 403 to anything but "home" or "member".
 #                       The port is the one pinned in vars/all.yml (boards_port).
 #                       Adding a calendar fetches it once (at most 10 s), inside the
 #                       read timeout below.
@@ -21,6 +21,7 @@ location /api/boards/ {
     proxy_pass http://127.0.0.1:{{ boards_port }};
     proxy_set_header Host $host;
     proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    include /etc/nginx/snippets/snaphouse-member.conf;
     proxy_read_timeout 30s;
     client_max_body_size 64k;
 }
@@ -32,25 +33,25 @@ location = /api/boards/feed {
     proxy_pass http://127.0.0.1:{{ boards_port }};
     proxy_set_header Host $host;
     proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    include /etc/nginx/snippets/snaphouse-member.conf;
     proxy_read_timeout 10s;
     client_max_body_size 4k;
 }
 
 # The live board preview: one exact route to its own loopback service. Same origin rule
-# (the service answers 403 to anything but "home"), a 4 KB body cap and a short read
+# (the service answers 403 to anything but "home" or "member"), a 4 KB body cap and a short read
 # timeout (a render waits at most a few seconds). The port is board_preview_port in vars/all.yml.
 location = /api/board-preview {
     proxy_pass http://127.0.0.1:{{ board_preview_port }};
     proxy_set_header Host $host;
     proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    include /etc/nginx/snippets/snaphouse-member.conf;
     proxy_read_timeout 10s;
     client_max_body_size 4k;
 }
 
 location = /board-data.json {
-    if ($snaphouse_origin != home) {
-        return 403;
-    }
+    include /etc/nginx/snippets/snaphouse-gate.conf;
     root /var/lib/snaphouse/public/boards;
     default_type application/json;
     add_header Cache-Control "no-cache";

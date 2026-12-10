@@ -3,7 +3,7 @@
 ``POST /api/board-preview`` takes an unsaved board draft (``{"layout", "slots"}``) and
 answers a PNG of how the frame would draw it right now, from the hub's live data. The
 drawing is nightstand's own ``render_preview``, pinned in the hub extra. Loopback only,
-behind nginx, home origin only. The contract is in ``docs/cross-repo-features.md``.
+behind nginx, home or member origin only. The contract is in ``docs/cross-repo-features.md``.
 
 This module must not import ``snaphouse.boards``: that links the secrets module, and this
 service has no business near it. It reads two world-readable files and writes nothing.
@@ -515,7 +515,7 @@ class PreviewApp:
             status, head, payload = _json(405, "Use POST.")
             head["Allow"] = "POST"
             return status, head, payload
-        if _header(headers, "X-Snaphouse-Origin") != "home":
+        if _header(headers, "X-Snaphouse-Origin") not in ("home", "member"):
             return _json(403, SENTENCE_HOME_ONLY)
         if _header(headers, "X-Snaphouse") != "1":
             return _json(403, "That request is not allowed.")

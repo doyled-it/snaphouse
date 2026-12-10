@@ -899,3 +899,14 @@ def test_a_thread_that_will_not_start_does_not_leave_the_flight_locked(env):
     state["fail"] = False
     service.render(draft(s0="weather"))
     assert len(env.forecasts) == 1
+
+
+def test_a_signed_in_member_is_served_like_home(env):
+    reply = post(env.app(), draft(), {"X-Snaphouse-Origin": "member", "X-Snaphouse": "1"})
+    assert reply[0] == 200
+
+
+@pytest.mark.parametrize("origin", ["Member", "member ", "members", "home,member"])
+def test_odd_member_spellings_get_403(env, origin):
+    reply = post(env.app(), draft(), {"X-Snaphouse-Origin": origin, "X-Snaphouse": "1"})
+    assert reply[0] == 403

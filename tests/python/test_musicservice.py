@@ -574,3 +574,11 @@ def test_public_dirs_are_world_readable_under_the_units_umask(env):
     assert stat.S_IMODE(os.stat(covers).st_mode) == 0o755
     assert stat.S_IMODE(os.stat(public).st_mode) == 0o755
     assert stat.S_IMODE(os.stat(covers / f"{hashlib.sha1(JPEG).hexdigest()}.jpg").st_mode) == 0o644
+
+
+def test_a_signed_in_member_is_not_refused_as_a_tunnel_request(env):
+    app, _store, state, _public, _clock = env
+    set_secret(state)
+    method, path = ROUTES[0]
+    status, body = app.handle(method, path, {"X-Snaphouse-Origin": "member"}, b"{}")
+    assert not (status == 403 and body.get("code") == "home_only")

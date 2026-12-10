@@ -176,8 +176,11 @@ def test_every_location_checks_origin_or_proxies_to_the_service():
         elif "return 404;" in body:
             assert "^~ /music/" in head
         else:
-            assert "if ($snaphouse_origin != home) {" in body and "return 403;" in body, head
-            assert body.index("return 403;") < min(
+            # The gate is an auth_request (home network or a signed-in member); a
+            # rewrite-phase `if` would run before it and never see a member.
+            assert "include /etc/nginx/snippets/snaphouse-gate.conf;" in body, head
+            assert "if ($snaphouse_origin" not in body, head
+            assert body.index("snaphouse-gate.conf") < min(
                 i for i in (body.find("alias "), body.find("root ")) if i >= 0), head
 
 

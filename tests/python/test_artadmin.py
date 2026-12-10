@@ -1654,3 +1654,12 @@ def test_hold_until_is_exactly_ten_minutes_after_issue_under_a_fixed_clock(tmp_p
 
 def _board_for_clock():
     return json.loads(json.dumps(_BOARD))
+
+
+def test_panel_settings_accepts_a_signed_in_member(client):
+    status, _ = client.post_json(
+        "/api/panel/settings", {"panel": "panel", "brightness_pct": 75},
+        headers={"X-Snaphouse-Origin": "member"},
+    )
+    assert status == 200
+    assert _panel_doc(client.app)["panels"]["panel"]["brightness_pct"] == 75

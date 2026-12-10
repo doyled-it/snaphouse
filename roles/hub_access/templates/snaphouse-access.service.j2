@@ -1,0 +1,51 @@
+# snaphouse Cloudflare Access verifier, managed by Ansible (roles/hub_access). Do not edit on
+# the host; change the template and let self-update roll it out.
+#
+# nginx asks it (auth_request) whether a request carries a valid Cf-Access-Jwt-Assertion
+# token for this household's Access application. A valid token makes the request a "member"
+# (docs/cross-repo-features.md, "Request origin"). LAN only, bound to loopback; there is no
+# inbound access from the internet (AGENTS.md). Hub only.
+#
+# Its own unprivileged user, no writable paths, no capabilities. Outbound is one HTTPS GET of
+# the team's public key set from {{ access_team_domain }} (the service builds that URL itself).
+[Unit]
+Description=snaphouse Cloudflare Access verifier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=access
+Group=access
+Environment=PYTHONPATH=/opt/snaphouse/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/snaphouse/.venv/bin/python -m snaphouse.accessverify --host 127.0.0.1 --port {{ access_port }} --team-domain {{ access_team_domain }} --aud {{ access_aud }}
+Restart=always
+RestartSec=5
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+ProtectProc=invisible
+ProcSubset=pid
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target
