@@ -63,3 +63,16 @@ Cloudflare Access. `http://house.local` on the LAN keeps working as today.
 Verifier language and library (Python, matching the other hub services; a maintained JWT library
 via uv is fine), cache timing, test layout, nginx details. Cross-repo: snaphouse and homebody each
 get their own branch and PR, and `docs/cross-repo-features.md` documents the new origin value.
+
+## Builder decisions (added during the build)
+
+- The verifier is stdlib only (RS256 by `pow` and a full encoded-message comparison), so the hub
+  venv and `uv.lock` do not change. Tests sign tokens with the `openssl` CLI.
+- Key cache: 1 h, refetch on an unknown `kid` at most once a minute, stale keys kept up to 24 h
+  after a failed refresh, then fail closed.
+- Two nginx subrequests: `/_snaphouse_member` (always 200, sets a flag) and `/_snaphouse_gate`
+  (204 or 403, for file locations, since a rewrite-phase `if` runs before `auth_request`).
+- The remote "count this phone" hint lost its link (the house address is the only address);
+  it is a plain sentence: "Counting this phone only works on the home Wi-Fi with the VPN off."
+- A bare `tunnel` garage command is refused (the old email-header check is gone). The email
+  header only labels who did it.

@@ -346,14 +346,13 @@ export function nextDevice(previous, fetched, holdOnFailure) {
   return fetched === null && holdOnFailure ? previous : fetched;
 }
 
-// The local copy of this page. Through the external address the hub cannot read
-// the phone's Wi-Fi address, so the remote hint links here.
-export const LOCAL_CLIMATE_URL = "http://house.local/#climate";
-export const REMOTE_HINT = "On home Wi-Fi? Open the local page to count this phone.";
-export const REMOTE_LINK_TEXT = "Open the local page";
+// Counting a phone needs its Wi-Fi address, which the hub can read only on the home
+// network. Through the house address (signed in or not) it cannot, so this plain sentence
+// says so. It has no link: the house address is the one address people use.
+export const REMOTE_HINT = "Counting this phone only works on the home Wi-Fi with the VPN off.";
 
 // What the people panel says about this phone: the add button, who it already
-// counts as, a link to the local page, or nothing.
+// counts as, the remote sentence, or nothing.
 export function deviceLine(device) {
   if (!device) {
     return { kind: "none", text: "" };
@@ -365,7 +364,7 @@ export function deviceLine(device) {
     return { kind: "add", text: "Count this phone as home" };
   }
   if (device.reason === "remote") {
-    return { kind: "remote", text: REMOTE_HINT, href: LOCAL_CLIMATE_URL };
+    return { kind: "remote", text: REMOTE_HINT };
   }
   return { kind: "none", text: "" };
 }
