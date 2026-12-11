@@ -1,0 +1,51 @@
+# Managed by snaphouse (hub_access role). Do not edit by hand.
+#
+# The two internal subrequests the origin rule uses (docs/cross-repo-features.md, "Request
+# origin"). Neither is reachable from outside: `internal` makes nginx answer 404 to a direct
+# request. Both go to the loopback verifier on access_port.
+#
+#   /_snaphouse_member  always answers 200 to auth_request. The verifier adds
+#                       X-Snaphouse-Member: 1 only for a valid Access token, and the include
+#                       snaphouse-member.conf copies that into $snaphouse_member. If the
+#                       verifier is down or slow the flag stays empty: a LAN request is still
+#                       home and a tunnel request stays tunnel (fail closed).
+#   /_snaphouse_gate    for file locations nginx cannot gate with `if` (rewrite-phase `if` runs
+#                       before auth_request). 204 for the home network or a valid token, else
+#                       403. If the verifier is down, only the home network gets through.
+location = /_snaphouse_member {
+    internal;
+    proxy_pass http://127.0.0.1:{{ access_port }}/verify;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Cf-Access-Jwt-Assertion $http_cf_access_jwt_assertion;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 6s;
+    proxy_intercept_errors on;
+    error_page 500 502 503 504 = @snaphouse_member_down;
+}
+
+location @snaphouse_member_down {
+    internal;
+    return 204;
+}
+
+location = /_snaphouse_gate {
+    internal;
+    proxy_pass http://127.0.0.1:{{ access_port }}/gate;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Cf-Access-Jwt-Assertion $http_cf_access_jwt_assertion;
+    proxy_set_header X-Snaphouse-Origin-Base $snaphouse_origin_base;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 6s;
+    proxy_intercept_errors on;
+    error_page 500 502 503 504 = @snaphouse_gate_down;
+}
+
+location @snaphouse_gate_down {
+    internal;
+    if ($snaphouse_origin_base = home) {
+        return 204;
+    }
+    return 403;
+}

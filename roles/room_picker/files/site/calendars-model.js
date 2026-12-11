@@ -12,7 +12,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const LINK_MAX = 2000;
 
 export const HOME_WIFI_SENTENCE = "Calendars can only be used from the home Wi-Fi.";
-export const ADD_NOTE = "Adding works from the home Wi-Fi only.";
+export const ADD_NOTE = "Adding works on the home Wi-Fi, or anywhere once you are signed in.";
 export const GENERIC_ADD_ERROR = "The calendar could not be added. Try again.";
 const NOT_ALLOWED = "Only private calendar links from Google Calendar or Proton Calendar work.";
 

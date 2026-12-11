@@ -522,8 +522,14 @@ GEO_LINE = (
 )
 MAP_LINE = (
     'map "$http_cf_connecting_ip$http_cf_ray$http_cf_access_authenticated_user_email'
-    '$http_cf_access_jwt_assertion:$snaphouse_lan" $snaphouse_origin '
+    '$http_cf_access_jwt_assertion:$snaphouse_lan" $snaphouse_origin_base '
     '{ default tunnel; ":1" home; }'
+)
+# The final origin: a tunnel request the Access verifier vouched for is a member. Anything
+# else keeps the base value, so a missing or empty flag can only ever mean "not a member".
+MEMBER_MAP_LINE = (
+    'map "$snaphouse_origin_base:$snaphouse_member" $snaphouse_origin '
+    '{ default $snaphouse_origin_base; "tunnel:1" member; }'
 )
 
 CLOUDFLARE_HEADER_VARS = (
@@ -547,7 +553,7 @@ def _conf_lines(text: str) -> list[str]:
 
 
 def test_origin_conf_defines_geo_and_map_exactly():
-    assert _conf_lines(_origin_conf()) == [GEO_LINE, MAP_LINE]
+    assert _conf_lines(_origin_conf()) == [GEO_LINE, MAP_LINE, MEMBER_MAP_LINE]
 
 
 def test_api_location_overwrites_the_origin_header():

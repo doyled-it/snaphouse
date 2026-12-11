@@ -13,7 +13,7 @@ Secrets and privacy rules (the design's security review items):
   never returned by any route. A stored link is checked against the host allowlist
   again on every load, so an edited file cannot point the fetcher elsewhere.
 * Every route (reads included) answers 403 unless the origin header is exactly
-  ``home``. A missing header means the tunnel.
+  ``home`` or ``member`` (a verified Cloudflare Access user). A missing header means the tunnel.
 * Writes also need ``X-Snaphouse: 1`` and have a 64 KB body cap.
 * Nothing logs a link, a title, a header or a body. Log lines carry calendar ids,
   counts, a fixed failure code and an HTTP status class, and a bare exception
@@ -561,7 +561,7 @@ class BoardsApp:
         self.service = service
 
     def handle(self, method: str, path: str, headers, body: Optional[bytes]) -> Tuple[int, object]:
-        if (headers.get(ORIGIN_HEADER) or "").strip() != "home":
+        if (headers.get(ORIGIN_HEADER) or "") not in ("home", "member"):
             return 403, {"error": _HOME_ONLY}
         path = path.split("?", 1)[0]
         if path == FEED_PATH:
@@ -689,7 +689,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _respond(self) -> None:
         early: Optional[Tuple[int, dict]] = None
         if self.path.split("?", 1)[0] == FEED_PATH and self.command == "POST":
-            if (self.headers.get(ORIGIN_HEADER) or "").strip() != "home":
+            if (self.headers.get(ORIGIN_HEADER) or "") not in ("home", "member"):
                 self.close_connection = True
                 early, body = (403, {"error": _HOME_ONLY}), None
             else:

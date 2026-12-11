@@ -107,7 +107,7 @@ test("remove outcome shows the hub's sentence on a refusal", () => {
 });
 
 test("the Settings copy never names ICS, API, hub or Mac", () => {
-  assert.match(ADD_NOTE, /home Wi-Fi/);
+  assert.equal(ADD_NOTE, "Adding works on the home Wi-Fi, or anywhere once you are signed in.");
   for (const word of [/\bICS\b/i, /\bAPI\b/, /\bhub\b/i, /\bMQTT\b/]) assert.doesNotMatch(ADD_NOTE, word);
 });
 

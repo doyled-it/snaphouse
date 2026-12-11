@@ -7,8 +7,8 @@ the index and sends commands. See "Music (hub service and Mac helper)" in
 
 Rules (the design's security review items):
 
-* Every route answers 403 ``home_only`` unless ``X-Snaphouse-Origin`` is exactly ``home``
-  (nginx sets it and always overwrites it; a missing header means the tunnel). Page writes
+* Every route answers 403 ``home_only`` unless ``X-Snaphouse-Origin`` is exactly ``home`` or ``member``
+  (a request the hub verified as a signed-in Cloudflare Access user; nginx sets it and always overwrites it; a missing header means the tunnel). Page writes
   also need ``X-Snaphouse: 1``. Helper routes need ``X-Snaphouse-Music: <secret>``, read
   from disk on every request so ``rotate`` needs no restart; wrong and missing secrets get
   the same 403, no secret file is a 404, and the shared limiter answers 429.
@@ -427,7 +427,7 @@ class MusicApp:
 
     def gate(self, method: str, path: str, headers) -> Optional[Reply]:
         """The checks that come before a body is read. None means go on."""
-        if (headers.get(ORIGIN_HEADER) or "").strip() != "home":
+        if (headers.get(ORIGIN_HEADER) or "").strip() not in ("home", "member"):
             return _err(403, "home_only", _HOME_ONLY)
         route = _route(path.split("?", 1)[0])
         if route is None:

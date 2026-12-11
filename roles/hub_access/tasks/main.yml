@@ -1,0 +1,82 @@
+---
+# The hub's Cloudflare Access verifier (design: docs/superpowers/specs/2026-12-09-one-address-design.md).
+# One loopback service, snaphouse-access, that nginx asks (auth_request) whether a request
+# carries a valid Access token. LAN only; there is no inbound access from the internet
+# (AGENTS.md). The origin map and the snippet the other roles include live in
+# homebody_bootstrap, so a host with homebody_bootstrap must also run this role (a test pins it).
+#
+# Nothing identifying lives here: the team domain and the AUD tag are public (they appear in
+# the Access login redirect) and the allow list of people lives only in Cloudflare.
+
+- name: Create the access group
+  ansible.builtin.group:
+    name: access
+    system: true
+
+- name: Create the access user
+  ansible.builtin.user:
+    name: access
+    group: access
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the access verifier unit
+  ansible.builtin.template:
+    src: snaphouse-access.service.j2
+    dest: /etc/systemd/system/snaphouse-access.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for hub_access
+    - Restart the access verifier
+
+- name: Install the internal verifier locations for nginx
+  ansible.builtin.template:
+    src: access.conf.j2
+    dest: /etc/nginx/snaphouse.d/access.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_access
+
+- name: Install the access verifier check
+  ansible.builtin.copy:
+    src: verify.d/access.sh
+    dest: /etc/snaphouse/verify.d/access.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# The service runs its code in place from /opt/snaphouse, so restart it when the module
+# changes on a self-update. Gated on the on-device checkout (absent in the CI container).
+- name: Record the access verifier module digest so the service restarts when it changes
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', '/opt/snaphouse/lib/snaphouse/accessverify.py') | hash('sha1') }}\n"
+    dest: /etc/snaphouse/accessverify.sha1
+    owner: root
+    group: root
+    mode: "0644"
+  when: common_systemd_init
+  notify: Restart the access verifier
+
+- name: Reload services now if their config changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the access verifier
+  ansible.builtin.systemd_service:
+    name: snaphouse-access.service
+    enabled: true
+    state: started
+  when: common_systemd_init
+  tags:
+    - service

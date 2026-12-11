@@ -167,8 +167,9 @@ def test_api_proxy_always_sets_the_origin_header():
 
 def test_board_data_is_home_only_no_cache_and_served_from_the_boards_dir():
     block = _block(_render(NGINX_TEMPLATE), "location = /board-data.json {")
-    assert "if ($snaphouse_origin != home) {" in block and "return 403;" in block
-    assert block.index("return 403;") < block.index("root ")
+    assert "include /etc/nginx/snippets/snaphouse-gate.conf;" in block
+    assert "if ($snaphouse_origin" not in block
+    assert block.index("snaphouse-gate.conf") < block.index("root ")
     assert f"root {PUBLIC_DIR};" in block
     assert "default_type application/json;" in block
     assert 'add_header Cache-Control "no-cache";' in block

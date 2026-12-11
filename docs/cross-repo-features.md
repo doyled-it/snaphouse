@@ -1006,19 +1006,53 @@ JSON body with any subset of `enabled` (bool), `comfort_f` (int 60 to 85), `away
   (paced, no override flagged for its own change), unless a hand-change override is active, which
   holds until the next transition.
 
-*Request origin.* nginx sets `X-Snaphouse-Origin` on every `/api/homebody/` request with
-`proxy_set_header`, so a client-supplied value is always overwritten. The value is `home` or
-`tunnel`. A request is `home` only when all four Cloudflare headers (`Cf-Connecting-Ip`,
-`Cf-Ray`, `Cf-Access-Authenticated-User-Email`, `Cf-Access-Jwt-Assertion`) are empty and its
-source address is in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7` or
-`fe80::/10`; anything else is `tunnel`. The tunnel connector sits on the LAN (a separate
-machine), not on loopback, so its requests arrive from a private address exactly like a phone
-at home; the source address alone cannot tell them apart, and the Cloudflare headers are the
-discriminator. Any one of them present means `tunnel`, which fails closed. homebody reads only
-this header, and a missing header means `tunnel`. The `geo` and `map` live at http level in
-`/etc/nginx/conf.d/homebody-origin.conf` (the `homebody_bootstrap` role installs it); the
-location block only forwards the result. The Cloudflare Access headers pass through to homebody
-untouched. A request marked `tunnel` must also carry the Access marker to command the door.
+*Request origin.* nginx sets `X-Snaphouse-Origin` on every request that reaches an origin
+consumer (`/api/homebody/`, `/api/boards/`, `/api/board-preview`, `/api/music/`, `/api/panel/`)
+with `proxy_set_header`, so a client-supplied value is always overwritten. The value is `home`,
+`member` or `tunnel`; a missing header means `tunnel`.
+
+- `home`: all four Cloudflare headers (`Cf-Connecting-Ip`, `Cf-Ray`,
+  `Cf-Access-Authenticated-User-Email`, `Cf-Access-Jwt-Assertion`) are empty and the source
+  address is in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7` or `fe80::/10`.
+  The tunnel connector sits on the LAN (a separate machine), so its requests arrive from a
+  private address exactly like a phone at home; the Cloudflare headers are the discriminator,
+  and any one of them present means not `home`.
+- `member`: a request that is not `home` and whose `Cf-Access-Jwt-Assertion` the hub verified
+  (the `snaphouse-access` service, below). Cloudflare Access only issues a token to the people
+  its policy allows, so the hub checks the token, never an email.
+- `tunnel`: everything else, including a missing, expired, wrong-audience, wrong-issuer or
+  badly signed token and a verifier or key fetch that is down. It fails closed.
+
+The `geo` and `map` live at http level in `/etc/nginx/conf.d/homebody-origin.conf` (the
+`homebody_bootstrap` role installs it): `$snaphouse_origin_base` is the home-or-tunnel rule and
+`$snaphouse_origin` becomes `member` when the base is `tunnel` and `$snaphouse_member` is `1`.
+`$snaphouse_member` is set by `auth_request_set` from the verifier's `X-Snaphouse-Member: 1`
+reply header (never from a client header). Each location that forwards the origin includes
+`snippets/snaphouse-member.conf`; file locations (`/board-data.json`, `/music-state.json`,
+`/music-covers/`) include `snippets/snaphouse-gate.conf`, an `auth_request` that answers 403
+unless the base is `home` or the token is valid (a rewrite-phase `if` runs before
+`auth_request`, so it cannot be used). The Cloudflare Access headers pass through to homebody
+untouched.
+
+*Access verifier (`snaphouse-access`).* A loopback service on `access_port` (8788, hub only).
+`GET /verify` always answers 200, with `X-Snaphouse-Member: 1` only for a valid token;
+`GET /gate` answers 204 for `X-Snaphouse-Origin-Base: home` or a valid token, else 403. A
+token is valid when it is at most 8 KB, `alg` is exactly `RS256`, its `kid` is in the team's key
+set (`https://<team domain>/cdn-cgi/access/certs`), the signature checks, `iss` equals
+`https://<team domain>`, `aud` (string or list) holds the application's AUD tag, `exp` is present
+and not past, and `nbf`, when present, is not ahead (60 s of skew). The team domain and AUD tag
+are in `vars/all.yml` (`access_team_domain`, `access_aud`); both are public.
+
+*Who gets what.* Every consumer treats `member` like `home`: snaphouse `artadmin` (panel
+settings), `boardpreview`, `musicservice`, `boards` (calendars, feed status, feed post) and
+homebody. Exceptions in homebody: the garage door command from `member` keeps today's remote
+rules (remote control must be on; the confirm step; the hourly limit; a note is sent), enabling
+remote control stays `home` only, and a bare `tunnel` request can no longer command the door
+(it used to pass on an unverified `Cf-Access-Authenticated-User-Email` header); counting a phone
+as home stays `home` only because it needs the phone's LAN address. The email header is now
+used only to label who did something (a short tag, never the address). Deploy order: snaphouse
+first or together, since an older homebody still reads `member` as `tunnel` and keeps working
+through the email check, while a new homebody refuses `tunnel` door commands.
 
 *Garage door status additions.* `door.last_known_state` (string or null, additive; the status
 `version` stays 1) holds the last state seen before the link dropped, so the page can show

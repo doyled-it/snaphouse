@@ -1,0 +1,7 @@
+# Managed by snaphouse (homebody_bootstrap role). Do not edit by hand.
+#
+# Included in every location that forwards X-Snaphouse-Origin. Asks the Access verifier
+# (hub_access) whether the request carries a valid Access token; the reply always succeeds,
+# and $snaphouse_member is "1" only for a valid token (see homebody-origin.conf).
+auth_request /_snaphouse_member;
+auth_request_set $snaphouse_member $upstream_http_x_snaphouse_member;

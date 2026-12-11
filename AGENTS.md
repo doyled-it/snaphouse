@@ -30,7 +30,10 @@ the last-good commit if the apply or verify fails.
   tunnel request may do is decided by the `X-Snaphouse-Origin` header (`home` or
   `tunnel`) that nginx sets on `/api/homebody/` and always overwrites; a missing
   header means tunnel (`roles/homebody_bootstrap`, contract in
-  `docs/cross-repo-features.md`). Outbound is limited per machine (GitHub, OS mirrors,
+  `docs/cross-repo-features.md`). A third value, `member`, means a tunnel request whose
+  Cloudflare Access token the hub verified itself (see "One address for the house page" below);
+  every origin consumer treats `member` like `home` except the garage door (remote rules) and
+  counting a phone (`home` only). Outbound is limited per machine (GitHub, OS mirrors,
   NTP; the hub (`house`) also reaches the now-playing cover-lookup catalogues:
   `itunes.apple.com` and the `*.mzstatic.com` artwork CDN (podcasts, and music
   covers, which Apple answers before MusicBrainz), `musicbrainz.org`,
@@ -43,6 +46,9 @@ the last-good commit if the apply or verify fails.
   Matter PAA root certificates from the CSA Distributed Compliance Ledger
   (`on.dcl.csa-iot.org`) and GitHub (`api.github.com` and
   `raw.githubusercontent.com`, the project-chip development certificates);
+  the hub also fetches the Access team's public signing keys from
+  `curly-poetry-9741.cloudflareaccess.com` (GET `/cdn-cgi/access/certs`, https, no redirects,
+  at most once an hour);
   the hub also pulls its pinned AirPlay 2 receiver image from Docker Hub
   (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`);
   the hub also reaches the garage door board on the LAN (TCP 6053) and
@@ -222,6 +228,29 @@ on the phone too. In a pairing window, a phone the hub already had paired that
 fails authentication (the phone forgot the speaker, the hub kept the key) has its
 stale pairing removed once so its next try in the same window succeeds
 (`_make_line_handler` in `pairing.py`).
+
+## One address for the house page
+
+`https://house.doyled-it.com` behaves the same at home and away for the two people signed in
+through Cloudflare Access (design: `docs/superpowers/specs/2026-12-09-one-address-design.md`,
+contract in `docs/cross-repo-features.md`, "Request origin"). The phone's VPN means the hub
+sees tunnel requests even at home, so the hub now verifies the Access token itself.
+
+- **Verifier.** `snaphouse-access` (`lib/snaphouse/accessverify.py`, role `hub_access`, hub only,
+  port `access_port` 8788) is a stdlib loopback service. RS256 only, the whole encoded message is
+  compared, `iss`, `aud` and `exp` required, 60 s of skew. The team domain and the AUD tag are
+  public and live in `vars/all.yml`; the allow list of people lives only in Cloudflare, so the repo
+  holds no email. Keys are cached 1 h, refetched on an unknown `kid` at most once a minute, kept up
+  to 24 h when a refresh fails, then it fails closed. No token and no claim is logged.
+- **nginx.** `$snaphouse_origin_base` is the old home-or-tunnel rule. `$snaphouse_origin` is
+  `member` only when the base is `tunnel` and `$snaphouse_member` is `1`, which comes from the
+  verifier's reply through `auth_request_set` and never from a client header. Every location that
+  forwards the origin includes `snippets/snaphouse-member.conf` (the subrequest); file locations
+  that used a rewrite-phase `if` include `snippets/snaphouse-gate.conf` instead, because `if` runs
+  before `auth_request`. A verifier outage leaves the flag empty: the LAN stays `home`, the tunnel
+  stays `tunnel`. `tests/python/test_access_role.py` pins all of it.
+- **Consumers.** `artadmin`, `boardpreview`, `musicservice`, `boards` and homebody accept `home` or
+  `member`. A new origin consumer must do the same and must sit behind the member snippet.
 
 ## Health banner, speaker banner and "Not set up yet"
 

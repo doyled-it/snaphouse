@@ -726,3 +726,15 @@ def test_a_replaced_config_waits_for_the_old_reader_thread_before_starting_the_n
     made[0].running = False
     svc.tick()
     assert len(made) == 2 and made[1].started == 1
+
+
+@pytest.mark.parametrize("method, path, body", ROUTES[:1])
+def test_a_signed_in_member_is_served_like_home(server, env, method, path, body):
+    status, _ = server.call(method, path, body, {"X-Snaphouse-Origin": "member", "X-Snaphouse": "1"})
+    assert status == 200
+
+
+@pytest.mark.parametrize("origin", ["Member", "members", "home,member", "home ", "member "])
+def test_odd_member_spellings_are_refused(server, env, origin):
+    status, _ = server.call("GET", "/api/boards/calendars", None, {"X-Snaphouse-Origin": origin})
+    assert status == 403

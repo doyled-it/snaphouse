@@ -12,7 +12,7 @@
 #                     are tiny JSON, so a small upload cap is plenty. The port is
 #                     the one pinned in vars/all.yml (homebody_api_port). X-Real-IP
 #                     lets the daemon tell which phone is asking to be counted.
-#                     X-Snaphouse-Origin (home or tunnel, from homebody-origin.conf)
+#                     X-Snaphouse-Origin (home, member or tunnel, from homebody-origin.conf)
 #                     always overwrites any value the client sent; the Cloudflare
 #                     Access headers pass through untouched.
 #                     The litter paths (/api/homebody/litter/sign-in, /sign-out, /command)
@@ -28,5 +28,6 @@ location /api/homebody/ {
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Snaphouse-Origin $snaphouse_origin;
+    include /etc/nginx/snippets/snaphouse-member.conf;
     client_max_body_size 64k;
 }

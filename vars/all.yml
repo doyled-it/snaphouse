@@ -139,6 +139,15 @@ music_port: 8786
 # nginx proxies the exact route /api/board-preview to it. Bound to 127.0.0.1 only.
 board_preview_port: 8787
 
+# The Cloudflare Access token verifier (hub_access role, snaphouse-access.service): nginx asks
+# it, through auth_request, whether a request carries a valid Access token, which makes the
+# request a "member". Bound to 127.0.0.1 only. The team domain and the application's AUD tag
+# are public (both appear in the Access login redirect); the allow list of people lives only
+# in Cloudflare. Design: docs/superpowers/specs/2026-12-09-one-address-design.md.
+access_port: 8788
+access_team_domain: "curly-poetry-9741.cloudflareaccess.com"
+access_aud: "bfb2a74dd6653ba43f0d75b82507ce70ad8759e7e9622653d997cdfeb90dc914"
+
 # Pinned Snapcast release. Chosen as the newest release (v0.35.0, 2026-03-10) that
 # supports everything the hub needs: the meta stream (meta:// priority/merge
 # source), the airplay source with track metadata and cover art, and stream

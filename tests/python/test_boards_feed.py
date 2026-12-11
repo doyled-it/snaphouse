@@ -456,3 +456,9 @@ def test_a_non_ascii_digit_content_length_is_a_400(server):
     req = request(b"{}", length="\u00b2").replace("\u00b2".encode(), b"\xb2")
     status, _ = server.raw(req)
     assert status == 400
+
+
+def test_a_signed_in_member_may_read_the_feed_status(make):
+    app = boards.BoardsApp(make.build())
+    status, _ = app.handle("GET", "/api/boards/feed/status", {"X-Snaphouse-Origin": "member"}, None)
+    assert status != 403

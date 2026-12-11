@@ -63,6 +63,9 @@ RESCAN_SECONDS = 60
 #: without a CORS preflight the server never answers, so it blocks CSRF.
 ORIGIN_HEADER = "X-Snaphouse-Origin"
 ORIGIN_HOME_PATHS = frozenset({"/api/panel/settings"})
+# nginx sets "home" for the house network and "member" for a request whose Cloudflare Access
+# token the hub verified; anything else (including a missing header) is the tunnel.
+TRUSTED_ORIGINS = frozenset({"home", "member"})
 GUARD_HEADER = "X-Snaphouse"
 GUARD_VALUE = "1"
 
@@ -320,7 +323,7 @@ class ArtAdmin:
         # A panel write must come from the home network: nginx sets and always
         # overwrites X-Snaphouse-Origin on /api/panel/, and a missing header counts
         # as the tunnel.
-        if path in ORIGIN_HOME_PATHS and handler.headers.get(ORIGIN_HEADER) != "home":
+        if path in ORIGIN_HOME_PATHS and handler.headers.get(ORIGIN_HEADER) not in TRUSTED_ORIGINS:
             handler.send_api_error(HTTPStatus.FORBIDDEN, "That request is not allowed.")
             return
 

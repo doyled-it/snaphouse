@@ -150,7 +150,6 @@ import {
   addBody,
   checkName,
   deviceLine,
-  REMOTE_LINK_TEXT,
   nextDevice,
   removeBody,
   parseWhole,
@@ -5052,22 +5051,12 @@ function personRemoveControl(line) {
   return box;
 }
 
-// Fills the hint. The remote hint carries a real link to the local page; any
-// other kind is plain text, and a re-render always clears a previous link.
+// Fills the hint: plain text, and a re-render always replaces the previous one.
 function renderDeviceText(el, line) {
   el.replaceChildren();
-  if (!line) {
-    return;
-  }
-  const at = line.href ? line.text.indexOf(REMOTE_LINK_TEXT) : -1;
-  if (at < 0) {
+  if (line) {
     el.textContent = line.text;
-    return;
   }
-  const a = document.createElement("a");
-  a.href = line.href;
-  a.textContent = REMOTE_LINK_TEXT;
-  el.append(line.text.slice(0, at), a, line.text.slice(at + REMOTE_LINK_TEXT.length));
 }
 
 function renderDevice(doc) {
