@@ -734,7 +734,7 @@ def test_a_signed_in_member_is_served_like_home(server, env, method, path, body)
     assert status == 200
 
 
-@pytest.mark.parametrize("origin", ["Member", "members", "home,member"])
+@pytest.mark.parametrize("origin", ["Member", "members", "home,member", "home ", "member "])
 def test_odd_member_spellings_are_refused(server, env, origin):
     status, _ = server.call("GET", "/api/boards/calendars", None, {"X-Snaphouse-Origin": origin})
     assert status == 403

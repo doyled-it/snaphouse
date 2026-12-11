@@ -227,6 +227,8 @@ class Verifier:
         """Raise ``TokenError`` unless the token is valid."""
         if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_CHARS:
             raise TokenError("shape")
+        if not token.isascii():
+            raise TokenError("encoding")
         parts = token.split(".")
         if len(parts) != 3 or not all(parts):
             raise TokenError("shape")

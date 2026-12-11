@@ -7,6 +7,9 @@
 # scaffold the roles are empty, so every host must apply cleanly and fast. As
 # roles grow, this is the CI gate that proves the container-testable parts work.
 #
+# The host with the hub_access role also gets tests/container/one_address.sh: real nginx
+# against the rendered config, for the Cloudflare Access "member" origin rule.
+#
 # Usage: tests/container/run.sh
 # Requires: docker.
 set -euo pipefail
@@ -24,7 +27,7 @@ docker run --rm -i -v "${repo_root}:/repo:ro" -w /repo -e DEBIAN_FRONTEND=nonint
 set -euo pipefail
 
 apt-get update -qq
-apt-get install -y -qq git ansible-core python3 >/dev/null
+apt-get install -y -qq git ansible-core python3 curl openssl >/dev/null
 
 # Placeholder local settings, the same shape bootstrap.sh would write.
 mkdir -p /etc/snaphouse
@@ -79,6 +82,16 @@ for host in ${hosts}; do
         -e "homebody_bootstrap_repo_url=${stub_homebody}" --skip-tags hardware,service; then
         echo "!!! apply failed for ${host}" >&2
         rc=1
+        continue
+    fi
+    # The host that carries the Access verifier role also has the origin rule in nginx.
+    # Exercise it with the real nginx the apply just installed (one_address.sh).
+    if python3 -c "import sys, yaml; sys.exit(0 if 'hub_access' in yaml.safe_load(open('/repo/vars/hosts.yml'))['snaphouse_hosts']['${host}']['roles'] else 1)"; then
+        echo "==> One-address probe for ${host}"
+        if ! bash /repo/tests/container/one_address.sh; then
+            echo "!!! one-address probe failed for ${host}" >&2
+            rc=1
+        fi
     fi
 done
 

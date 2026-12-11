@@ -561,7 +561,7 @@ class BoardsApp:
         self.service = service
 
     def handle(self, method: str, path: str, headers, body: Optional[bytes]) -> Tuple[int, object]:
-        if (headers.get(ORIGIN_HEADER) or "").strip() not in ("home", "member"):
+        if (headers.get(ORIGIN_HEADER) or "") not in ("home", "member"):
             return 403, {"error": _HOME_ONLY}
         path = path.split("?", 1)[0]
         if path == FEED_PATH:
@@ -689,7 +689,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _respond(self) -> None:
         early: Optional[Tuple[int, dict]] = None
         if self.path.split("?", 1)[0] == FEED_PATH and self.command == "POST":
-            if (self.headers.get(ORIGIN_HEADER) or "").strip() not in ("home", "member"):
+            if (self.headers.get(ORIGIN_HEADER) or "") not in ("home", "member"):
                 self.close_connection = True
                 early, body = (403, {"error": _HOME_ONLY}), None
             else:

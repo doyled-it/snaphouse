@@ -167,6 +167,15 @@ def test_malformed_tokens_are_refused(keys, token):
     assert verifier(keys[:1]).check(token) is False
 
 
+def test_a_non_ascii_token_is_refused_with_a_token_error_not_a_surprise(keys):
+    good = keys[0].token()
+    head, body, sig = good.split(".")
+    for bad in (f"{head}.{body}\u00e9.{sig}", f"{head}.{body}.{sig}\u00e9", f"\u00e9{head}.{body}.{sig}"):
+        with pytest.raises(av.TokenError):
+            verifier(keys[:1]).verify(bad)
+        assert verifier(keys[:1]).check(bad) is False
+
+
 def test_a_signature_longer_than_the_modulus_is_refused(keys):
     token = keys[0].token()
     head, body, sig = token.split(".")
