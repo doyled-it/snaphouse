@@ -59,6 +59,10 @@ def test_every_host_with_the_origin_map_also_runs_the_verifier():
         if "homebody_bootstrap" in roles:
             assert "hub_access" in roles, name
             assert roles.index("hub_access") < roles.index("homebody_bootstrap"), name
+        for user in ("art_share", "hub_boards", "hub_music"):
+            if user in roles:
+                assert "hub_access" in roles, (name, user)
+                assert roles.index("hub_access") < roles.index(user), (name, user)
 
 
 def test_internal_locations_are_internal_and_fail_closed():
@@ -91,14 +95,14 @@ def test_the_verifier_unit_is_loopback_only_and_unprivileged():
 
 
 def test_snippets_are_installed_by_the_origin_role():
-    tasks = yaml.safe_load((REPO / "roles/homebody_bootstrap/tasks/main.yml").read_text())
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     dests = {str(v.get("dest")) for t in tasks for v in t.values() if isinstance(v, dict)}
     assert "/etc/nginx/snippets/snaphouse-member.conf" in dests
     assert "/etc/nginx/snippets/snaphouse-gate.conf" in dests
-    member = (REPO / "roles/homebody_bootstrap/templates/snaphouse-member.conf.j2").read_text()
+    member = (ROLE / "templates/snaphouse-member.conf.j2").read_text()
     assert "auth_request /_snaphouse_member;" in member
     assert "auth_request_set $snaphouse_member $upstream_http_x_snaphouse_member;" in member
-    gate = (REPO / "roles/homebody_bootstrap/templates/snaphouse-gate.conf.j2").read_text()
+    gate = (ROLE / "templates/snaphouse-gate.conf.j2").read_text()
     assert "auth_request /_snaphouse_gate;" in gate
 
 
