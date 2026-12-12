@@ -513,7 +513,7 @@ def test_homebody_api_route_sets_the_client_address():
 # the request origin marker for the garage API (Task 8 of the garage plan)
 # --------------------------------------------------------------------------- #
 
-ORIGIN_CONF = "roles/homebody_bootstrap/templates/homebody-origin.conf.j2"
+ORIGIN_CONF = "roles/hub_access/templates/homebody-origin.conf.j2"
 AGENTS_MD = REPO / "AGENTS.md"
 
 GEO_LINE = (
@@ -562,17 +562,20 @@ def test_api_location_overwrites_the_origin_header():
     assert "proxy_set_header X-Snaphouse-Origin $snaphouse_origin;" in block
 
 
-def test_origin_conf_installed_in_conf_d_and_reloads_nginx():
-    tmpl = _installs_template("homebody-origin.conf")
-    assert tmpl["src"] == "homebody-origin.conf.j2"
-    assert tmpl["dest"] == "/etc/nginx/conf.d/homebody-origin.conf"
-    route = next(
-        t for t in _tasks() if "snaphouse.d/homebody.conf" in str(_module(t)[1].get("dest"))
-    )
+def test_origin_conf_installed_in_conf_d_by_hub_access_which_reloads_nginx():
+    # The map lives in hub_access, which runs before every role whose nginx config uses it
+    # (tests/python/test_role_order.py), so no reload can see a config without it.
+    tasks = yaml.safe_load((REPO / "roles/hub_access/tasks/main.yml").read_text())
     task = next(
-        t for t in _tasks() if "homebody-origin.conf" in str(_module(t)[1].get("dest"))
+        t
+        for t in tasks
+        if "homebody-origin.conf" in str(_module(t)[1].get("dest"))
     )
-    assert task["notify"] == route["notify"]
+    args = _module(task)[1]
+    assert args["src"] == "homebody-origin.conf.j2"
+    assert args["dest"] == "/etc/nginx/conf.d/homebody-origin.conf"
+    assert task["notify"] == "Reload nginx for hub_access"
+    assert "homebody-origin.conf" not in (ROLE / "tasks/main.yml").read_text()
 
 
 def test_no_directive_hides_cloudflare_headers():

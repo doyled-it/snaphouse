@@ -2,8 +2,8 @@
 # The hub's Cloudflare Access verifier (design: docs/superpowers/specs/2026-12-09-one-address-design.md).
 # One loopback service, snaphouse-access, that nginx asks (auth_request) whether a request
 # carries a valid Access token. LAN only; there is no inbound access from the internet
-# (AGENTS.md). The origin map and the snippet the other roles include live in
-# homebody_bootstrap, so a host with homebody_bootstrap must also run this role (a test pins it).
+# (AGENTS.md). The origin map and the snippets the other roles include live here too, so this
+# role must come before every role that includes them (a test pins the order).
 #
 # Nothing identifying lives here: the team domain and the AUD tag are public (they appear in
 # the Access login redirect) and the allow list of people lives only in Cloudflare.
@@ -39,6 +39,48 @@
   notify:
     - Reload systemd for hub_access
     - Restart the access verifier
+
+# Everything nginx needs for the member gate (the http-level origin map, the two snippets and
+# the internal verifier locations) is installed here, and this role runs before every role that
+# includes them (art_share, homebody_bootstrap, hub_boards, hub_music). Any of those roles
+# can reload nginx, so each include target must already exist when it does (a reload of a
+# config with a missing include fails, and the whole apply with it).
+- name: Ensure the nginx snippets dir exists
+  ansible.builtin.file:
+    path: /etc/nginx/snippets
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the nginx snippet that asks the Access verifier
+  ansible.builtin.template:
+    src: snaphouse-member.conf.j2
+    dest: /etc/nginx/snippets/snaphouse-member.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_access
+
+- name: Install the nginx snippet that gates a file location
+  ansible.builtin.template:
+    src: snaphouse-gate.conf.j2
+    dest: /etc/nginx/snippets/snaphouse-gate.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_access
+
+- name: Install the homebody request-origin marker
+  # http-level geo and map, so it goes in conf.d (Debian's nginx.conf includes
+  # conf.d/*.conf at http level), not the server-level snaphouse.d dir.
+  ansible.builtin.template:
+    src: homebody-origin.conf.j2
+    dest: /etc/nginx/conf.d/homebody-origin.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_access
 
 - name: Install the internal verifier locations for nginx
   ansible.builtin.template:

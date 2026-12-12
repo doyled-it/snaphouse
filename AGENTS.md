@@ -251,6 +251,11 @@ sees tunnel requests even at home, so the hub now verifies the Access token itse
   stays `tunnel`. `tests/python/test_access_role.py` pins all of it.
 - **Consumers.** `artadmin`, `boardpreview`, `musicservice`, `boards` and homebody accept `home` or
   `member`. A new origin consumer must do the same and must sit behind the member snippet.
+- **Role order.** `hub_access` installs everything nginx needs for the gate (the origin map, both snippets, the
+  internal locations) and sits right after `selfupdate`, before every role that includes them. A role's nginx
+  reload fails if its config includes a file a later role installs, and the container apply cannot see it (a fresh
+  container runs no nginx), so `tests/python/test_role_order.py` walks each host's roles and fails if any nginx
+  include target is installed after a role that could reload with it.
 
 ## Health banner, speaker banner and "Not set up yet"
 
@@ -1226,8 +1231,8 @@ nothing. An older stored `screensaver_style` reads as a one-item `screensaver_st
 absent and is never written again (`screensaver_style` is no longer a key). Unknown panel is 404. Panel ids come from the inventory (hosts whose roles include `panel`, one
 `--panel` flag each in the artadmin unit, like the frame list); the defaults are passed as `--panel-*`
 flags from the vars. **Origin rule:** the nginx `location /api/panel/` sets `X-Snaphouse-Origin` from the
-`$snaphouse_origin` map (homebody's `homebody-origin.conf`, so a host with `art_share` must also have
-`homebody_bootstrap`; a test pins it) and the service refuses a write unless the header is `home` (403,
+`$snaphouse_origin` map (`hub_access`'s `homebody-origin.conf`, so a host with `art_share` must also have `hub_access` before it and
+`homebody_bootstrap`; tests pin it) and the service refuses a write unless the header is `home` (403,
 a missing header counts as the tunnel). Any device on the home network may change any panel.
 
 **Page.** `panel.js` creates the store (`panel-settings-controller.js`: reads `/panel-settings.json` at load
