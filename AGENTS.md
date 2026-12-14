@@ -166,6 +166,29 @@ stream and chops every room during audiobooks and podcasts (issue #90). Ten
 seconds keeps speech pauses as playing while a real stop still goes idle;
 `tests/python/test_hub_input.py` pins the parameter on both sources.
 
+## Bluetooth signal log
+
+While a phone plays into the hub over Bluetooth, `snaphouse-bt-signal.service` (`lib/snaphouse/btsignal.py`, unit
+installed by `hub_input`, check in `hub_input.sh`) logs the link quality, so a dropout can be told apart as range or
+interference (the 2026-12-14 cut-out left no record). It is read only: it never touches the audio path, buffers or
+snapserver. It reads `bt_receive_adapter` from `local.yml`, lists that adapter's connected devices with
+`bluetoothctl devices Connected` every 10 s, and while one is connected samples it every 5 s with
+`btmgmt --index N conn-info <addr>` (N from `resolve_adapter`). Formats were checked against the BlueZ 5.66 source
+(Debian 12). With nothing connected it does one `bluetoothctl` run every 10 s and nothing else. It runs as root (the
+mgmt socket needs CAP_NET_ADMIN), boxed in by systemd (`ProtectSystem=strict`, no writable paths).
+
+Journal lines (tag `snaphouse-bt-signal`; the phone's alias is logged, its address never is):
+
+```
+bt-signal: start device="Pixel"
+bt-signal: sample device="Pixel" rssi=-62 tx_power=4 max_tx_power=12
+bt-signal: end device="Pixel" samples=120 rssi_min=-80 rssi_median=-65 rssi_max=-50
+```
+
+`rssi=unavailable` means `btmgmt` failed that time; a value the kernel does not know (127) reads `unknown`. The `end`
+line counts only usable RSSI samples (`samples=0` when none). Read the last hour with
+`journalctl -t snaphouse-bt-signal --since "-1h"`. Tests: `tests/python/test_btsignal.py`.
+
 ## Phone pairing runs in one long-lived bluetoothctl session
 
 The inbound pairing window (`run_pairing_window` in `lib/snaphouse/pairing.py`)

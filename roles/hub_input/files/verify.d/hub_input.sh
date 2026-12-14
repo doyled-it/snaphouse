@@ -15,6 +15,8 @@
 set -euo pipefail
 
 systemctl is-active --quiet snapserver.service
+# The read-only Bluetooth signal logger (it logs the phone's RSSI; no audio role).
+systemctl is-active --quiet snaphouse-bt-signal.service
 # The AirPlay 2 shairport-sync container that feeds the AirPlay loopback (the
 # AirPlay source reads the other end). Without it there is no AirPlay input.
 systemctl is-active --quiet snaphouse-airplay-in.service
