@@ -1,0 +1,41 @@
+# snaphouse Bluetooth signal logger, managed by Ansible (roles/hub_input). Do not
+# edit on the host; change the template and let self-update roll it out.
+#
+# Read-only. While a phone is connected to the hub's receive adapter it samples
+# the link every 5 s (btmgmt conn-info) and logs RSSI, TX power and the phone's
+# alias to the journal, then one summary line when the phone goes away. It never
+# touches the audio path, the buffers or snapserver. Idle (nothing connected) it
+# runs one bluetoothctl query every 10 s. Read it with:
+#   journalctl -t snaphouse-bt-signal --since "-1h"
+# (design notes: AGENTS.md, "Bluetooth signal log").
+#
+# It runs as root: btmgmt needs CAP_NET_ADMIN for the Bluetooth management
+# socket and bluetoothctl needs the root D-Bus policy. It is boxed in by systemd
+# instead: read-only filesystem, no new privileges, only the capability and
+# address families it uses.
+[Unit]
+Description=snaphouse Bluetooth signal logger (RSSI of the connected phone)
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/opt/snaphouse/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+SyslogIdentifier=snaphouse-bt-signal
+ExecStart=/opt/snaphouse/.venv/bin/python -m snaphouse.btsignal
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
