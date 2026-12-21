@@ -8,4 +8,15 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/snaphouse
+{% if (snaphouse_hub_contract | default(false) | string | lower) == 'true' %}
+# Hub contract v1: the updater runs under the apply lock it shares with the homelab updater.
+# A tick that cannot get the lock in 20 minutes is a clean skip (75), not a failed unit.
+# HOUSE_APPLY_LOCK_HELD tells house-nginx-reload the lock is already held. TimeoutStartSec
+# covers a full lock wait plus the apply (10 min) and verify (2 min) limits, and still lets
+# systemd kill a hung apply so the lock goes with it.
+ExecStart=/usr/bin/flock --timeout 1200 --conflict-exit-code 75 /run/lock/house-apply.lock /usr/bin/env HOUSE_APPLY_LOCK_HELD=1 /opt/snaphouse/bin/snaphouse update
+SuccessExitStatus=75
+TimeoutStartSec=40min
+{% else %}
 ExecStart=/opt/snaphouse/bin/snaphouse update
+{% endif %}

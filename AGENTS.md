@@ -26,7 +26,11 @@ the last-good commit if the apply or verify fails.
 - **No inbound access from the internet, except one tunnel.** No port forwards
   and no cloud-hosted control. The single exception is one Cloudflare Tunnel
   behind Cloudflare Access (email one-time PIN, the two household users only). It
-  may reach only the web server on the hub, never another port or machine. What a
+  may reach only the web server on the hub, never another port or machine. The one
+  planned exception, once the Forgejo issue in the homelab repo lands: Forgejo's SSH on the
+  LAN (port 2222) is reached remotely with `cloudflared access ssh` behind Access. It is
+  the single exception to the web-server-only rule. Forgejo's web hostname still goes
+  tunnel to nginx on port 80 and never to a Docker port. What a
   tunnel request may do is decided by the `X-Snaphouse-Origin` header (`home` or
   `tunnel`) that nginx sets on `/api/homebody/` and always overwrites; a missing
   header means tunnel (`roles/homebody_bootstrap`, contract in
@@ -1654,6 +1658,21 @@ Apple Music from the house page (design: `docs/superpowers/specs/2026-12-04-appl
   session.
 - **Page rules** live in `music-model.js` (pure); `music-card.js` only draws. The page asks first when a phone is playing
   and turns on the living room when every room is off; the hub decides neither.
+
+## Hub contract v1 (homelab seam)
+
+The `hub_contract` role (hub only, right after `selfupdate`; `site.yml` installs its reload script in a pre_task, because selfupdate flushes web's pending nginx reload mid-play) installs a versioned seam for the separate homelab repo
+(contract in `docs/cross-repo-features.md`, "Hub contract v1"): `/etc/snaphouse/contract` (`house_contract=1`),
+an empty `/etc/nginx/homelab.d/` that `conf.d/homelab-include.conf` includes at http level, and
+`/usr/local/sbin/house-nginx-reload`, the only way to reload nginx on the hub. Every hub reload handler calls it
+(`snaphouse_hub_contract`, set in `site.yml`, picks the script or the plain service reload, so the Pis are unchanged)
+and treats exit 3 (a broken homelab drop-in was quarantined, nginx reloaded) as success; exit 1 means the break is
+ours and nothing changed. The hub's `snaphouse-update.service` runs under `flock` on `/run/lock/house-apply.lock`
+(`SuccessExitStatus=75`, `TimeoutStartSec=40min`, `HOUSE_APPLY_LOCK_HELD=1` so the script does not retake the lock).
+A new nginx reload handler needs the same two-handler shape; `tests/python/test_hub_reload_wiring.py` fails without it.
+
+**Reserved ports.** `9100-9199` belongs to homelab (9100 is its status listener). Ports 53 and 2222 are also reserved
+for homelab. Snaphouse never takes a port in that block or those two; pick the next free one below it.
 
 ## Tooling
 

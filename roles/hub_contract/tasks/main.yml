@@ -1,0 +1,54 @@
+---
+# Hub contract v1: the small versioned seam the homelab repo plugs into (design:
+# the homelab-as-code design, section 6; text in docs/cross-repo-features.md, "Hub contract
+# v1"). Hub only. Nothing here is read by snaphouse itself, and the role is inert while
+# /etc/nginx/homelab.d is empty: the include matches no file, and house-nginx-reload does the
+# same plain test and reload every other role used to do.
+#
+# The reload script is NOT installed here. site.yml installs it in a pre_task (tasks_from:
+# reload_script) because selfupdate's mid-play flush_handlers fires the web role's pending
+# nginx reload on a fresh hub, before this role has run. By the time any role notifies a
+# reload, the script is already in place.
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure the homelab drop-in dir exists (empty by default; homelab owns its files)
+  ansible.builtin.file:
+    path: /etc/nginx/homelab.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Debian includes conf.d at http level, so the drop-ins may be whole server blocks.
+- name: Include the homelab drop-ins at http level
+  ansible.builtin.copy:
+    content: |
+      include /etc/nginx/homelab.d/*.conf;
+    dest: /etc/nginx/conf.d/homelab-include.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_contract
+
+- name: Write the contract version file
+  ansible.builtin.copy:
+    content: "house_contract={{ house_contract_version }}\n"
+    dest: /etc/snaphouse/contract
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the hub contract verify check
+  ansible.builtin.copy:
+    src: verify.d/hub_contract.sh
+    dest: /etc/snaphouse/verify.d/hub_contract.sh
+    owner: root
+    group: root
+    mode: "0755"

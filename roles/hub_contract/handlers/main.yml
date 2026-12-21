@@ -1,0 +1,15 @@
+---
+# Gated on common_systemd_init (real machine only) and tagged service, like every nginx
+# handler. The script exits 3 when it had to quarantine a broken homelab drop-in and then
+# reloaded; that is a success here (the quarantine is logged by the script and reported by
+# homelab), so a homelab fault cannot wedge the house updater.
+- name: Reload nginx for hub_contract
+  ansible.builtin.command: /usr/local/sbin/house-nginx-reload
+  register: hub_contract_reload
+  changed_when: true
+  # Never add `environment:` here: HOUSE_APPLY_LOCK_HELD=1 reaches the script by inheritance from the
+  # update unit, and dropping it would make the hub wait on its own apply lock (a test pins this).
+  failed_when: hub_contract_reload.rc not in [0, 3]
+  when: common_systemd_init
+  tags:
+    - service

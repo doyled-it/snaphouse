@@ -14,6 +14,10 @@
     # the command line with -e snaphouse_host=<name> (used by the CI container
     # apply, which runs every host in a generic container).
     snaphouse_host: "{{ ansible_hostname }}"
+    # True only on the host that applies the hub_contract role (the hub). On it, every nginx
+    # reload goes through house-nginx-reload and the self-update unit runs under the shared
+    # apply lock; the Pis keep the plain service reload and the plain unit.
+    snaphouse_hub_contract: "{{ 'hub_contract' in snaphouse_hosts[snaphouse_host].roles }}"
   pre_tasks:
     - name: Fail early when this host is not in the inventory
       ansible.builtin.assert:
@@ -30,6 +34,14 @@
         file: /etc/snaphouse/local.yml
       tags:
         - always
+
+    # The hub's only nginx reload path must exist before any role can flush a reload handler
+    # (selfupdate flushes handlers mid-play, after web has notified Reload nginx).
+    - name: Install the hub nginx reload script before any role can reload nginx
+      ansible.builtin.include_role:
+        name: hub_contract
+        tasks_from: reload_script
+      when: snaphouse_hub_contract
 
   tasks:
     - name: Apply the roles configured for this host, in order
