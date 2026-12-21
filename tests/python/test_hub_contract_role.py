@@ -43,6 +43,7 @@ def by_path(path: str) -> dict:
 def test_only_the_hub_applies_the_role_right_after_the_base_roles():
     assert "hub_contract" in HOSTS["house"]["roles"]
     roles = HOSTS["house"]["roles"]
+    assert roles[:3] == ["common", "web", "selfupdate"]
     assert roles.index("hub_contract") == roles.index("selfupdate") + 1
     for name, spec in HOSTS.items():
         if name != "house":
@@ -77,18 +78,43 @@ def test_include_conf_is_the_single_http_level_include():
     assert args["mode"] == "0644"
 
 
+def script_tasks() -> list[dict]:
+    return yaml.safe_load((ROLE / "tasks/reload_script.yml").read_text()) or []
+
+
 def test_reload_script_is_installed_as_the_only_reload_path():
-    args = by_path("/usr/local/sbin/house-nginx-reload")
+    (task,) = script_tasks()
+    args = module_args(task)
+    assert args["dest"] == "/usr/local/sbin/house-nginx-reload"
     assert args["src"] == "house-nginx-reload"
     assert args["owner"] == "root" and args["mode"] == "0755"
     assert (ROLE / "files/house-nginx-reload").is_file()
 
 
-def test_script_is_installed_before_the_include_conf_that_can_reload():
-    dests = [str(module_args(t).get("dest", module_args(t).get("path", ""))) for t in tasks()]
-    assert dests.index("/usr/local/sbin/house-nginx-reload") < dests.index(
-        "/etc/nginx/conf.d/homelab-include.conf"
-    )
+def test_script_is_installed_by_a_site_pre_task_on_the_hub_only():
+    play = yaml.safe_load((REPO / "site.yml").read_text())[0]
+    pre = [t for t in play["pre_tasks"] if "include_role" in str(t)]
+    (task,) = pre
+    inc = task["ansible.builtin.include_role"]
+    assert inc == {"name": "hub_contract", "tasks_from": "reload_script"}
+    assert task["when"] == "snaphouse_hub_contract"
+
+
+def test_script_install_precedes_every_reload_flush_on_the_hub():
+    """A pre_task runs before any role, so before selfupdate's flush_handlers and before
+    the web role's pending reload (review finding 1, 5)."""
+    play = yaml.safe_load((REPO / "site.yml").read_text())[0]
+    names = [str(t.get("name")) for t in play["pre_tasks"]]
+    assert any("reload script" in n for n in names)
+    # Roles run in play.tasks, after every pre_task.
+    assert "tasks" in play and "pre_tasks" in play
+    selfupdate = (REPO / "roles/selfupdate/tasks/main.yml").read_text()
+    assert "flush_handlers" in selfupdate  # the reason the install cannot be a late role
+
+
+def test_main_tasks_do_not_install_the_script_a_second_time():
+    for task in tasks():
+        assert module_args(task).get("dest") != "/usr/local/sbin/house-nginx-reload"
 
 
 def test_verify_check_is_installed_with_one_static_dest_and_the_marker():

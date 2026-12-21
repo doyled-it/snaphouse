@@ -35,6 +35,14 @@
       tags:
         - always
 
+    # The hub's only nginx reload path must exist before any role can flush a reload handler
+    # (selfupdate flushes handlers mid-play, after web has notified Reload nginx).
+    - name: Install the hub nginx reload script before any role can reload nginx
+      ansible.builtin.include_role:
+        name: hub_contract
+        tasks_from: reload_script
+      when: snaphouse_hub_contract
+
   tasks:
     - name: Apply the roles configured for this host, in order
       ansible.builtin.include_role:

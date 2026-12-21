@@ -1661,7 +1661,7 @@ Apple Music from the house page (design: `docs/superpowers/specs/2026-12-04-appl
 
 ## Hub contract v1 (homelab seam)
 
-The `hub_contract` role (hub only, right after `selfupdate`) installs a versioned seam for the separate homelab repo
+The `hub_contract` role (hub only, right after `selfupdate`; `site.yml` installs its reload script in a pre_task, because selfupdate flushes web's pending nginx reload mid-play) installs a versioned seam for the separate homelab repo
 (contract in `docs/cross-repo-features.md`, "Hub contract v1"): `/etc/snaphouse/contract` (`house_contract=1`),
 an empty `/etc/nginx/homelab.d/` that `conf.d/homelab-include.conf` includes at http level, and
 `/usr/local/sbin/house-nginx-reload`, the only way to reload nginx on the hub. Every hub reload handler calls it

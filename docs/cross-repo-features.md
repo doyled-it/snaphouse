@@ -1244,7 +1244,7 @@ as a JSON object (it retries 45 s for the first write, then fails naming the mis
 ## Hub contract v1 (snaphouse and homelab)
 
 Design: section 6 of the homelab-as-code design (the homelab repo is the consumer; snaphouse never reads its
-files). The hub (`house`) applies the `hub_contract` role right after `selfupdate`, and installs a small
+files). The hub (`house`) applies the `hub_contract` role right after `selfupdate` (its reload script is installed earlier, by a `site.yml` pre_task), and installs a small
 versioned seam so homelab can add whole nginx `server {}` blocks without touching snaphouse's config. Pis do
 not apply it. The change is inert while `homelab.d` is empty: the include matches no file and every reload is
 the same test and reload as before.

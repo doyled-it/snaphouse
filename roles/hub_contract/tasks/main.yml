@@ -5,21 +5,15 @@
 # /etc/nginx/homelab.d is empty: the include matches no file, and house-nginx-reload does the
 # same plain test and reload every other role used to do.
 #
-# Order matters inside the role: the reload script lands before the include conf, so the
-# first reload that sees the include already has its only reload path installed.
+# The reload script is NOT installed here. site.yml installs it in a pre_task (tasks_from:
+# reload_script) because selfupdate's mid-play flush_handlers fires the web role's pending
+# nginx reload on a fresh hub, before this role has run. By the time any role notifies a
+# reload, the script is already in place.
 
 - name: Ensure the verify.d dir exists for on-device check scripts
   ansible.builtin.file:
     path: /etc/snaphouse/verify.d
     state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Install the hub reload script (the only way to reload nginx on the hub)
-  ansible.builtin.copy:
-    src: house-nginx-reload
-    dest: /usr/local/sbin/house-nginx-reload
     owner: root
     group: root
     mode: "0755"

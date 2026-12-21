@@ -1,0 +1,10 @@
+---
+# Included from site.yml pre_tasks on the hub only, before any role runs, so the script exists
+# before the first nginx reload handler can fire (see tasks/main.yml).
+- name: Install the hub reload script (the only way to reload nginx on the hub)
+  ansible.builtin.copy:
+    src: house-nginx-reload
+    dest: /usr/local/sbin/house-nginx-reload
+    owner: root
+    group: root
+    mode: "0755"
