@@ -55,7 +55,7 @@ if [ "${#files[@]}" -eq 0 ]; then
     exit 1
 fi
 
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 dest="${quarantine_root}/${stamp}"
 if ! mkdir -p "${dest}"; then
     log "could not create ${dest}, nothing changed"
@@ -64,7 +64,8 @@ fi
 
 restore() {
     local f
-    for f in "${moved[@]}"; do
+    # The empty-array guard keeps `set -u` quiet on bash older than 4.4.
+    for f in ${moved[@]+"${moved[@]}"}; do
         mv -- "${dest}/$(basename -- "${f}")" "${f}" || log "could not restore ${f}"
     done
     rmdir "${dest}" 2>/dev/null || true

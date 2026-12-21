@@ -10,6 +10,7 @@ the drop-in dir contains BAD_DROPIN, or when the base marker file exists. The fa
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -167,3 +168,29 @@ def test_skips_the_lock_when_the_caller_already_holds_it(box):
     finally:
         holder.kill()
         holder.wait()
+
+
+def test_quarantine_folder_name_carries_the_pid(box):
+    tmp, _ = box
+    (tmp / "homelab.d/bad.conf").write_text("BAD_DROPIN\n")
+    assert run(box).returncode == 3
+    (folder,) = (tmp / "quarantine").iterdir()
+    assert re.fullmatch(r"\d{8}T\d{6}Z-\d+", folder.name), folder.name
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_first_move_failure_exits_1_cleanly_on_an_old_bash(box):
+    """restore() with nothing moved yet must not trip `set -u` on bash older than 4.4."""
+    tmp, env = box
+    (tmp / "homelab.d/bad.conf").write_text("BAD_DROPIN\n")
+    (tmp / "homelab.d").chmod(0o555)  # the file cannot be moved out
+    try:
+        old_bash = "/bin/bash" if Path("/bin/bash").exists() else "bash"
+        r = subprocess.run(
+            [old_bash, str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30
+        )
+    finally:
+        (tmp / "homelab.d").chmod(0o755)
+    assert r.returncode == 1, r.stderr
+    assert "unbound variable" not in r.stderr
+    assert (tmp / "homelab.d/bad.conf").exists()
