@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Placeholder replaced in the next task: plain test and reload.
+set -euo pipefail
+nginx -t
+systemctl reload nginx

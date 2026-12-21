@@ -1,0 +1,13 @@
+---
+# Gated on common_systemd_init (real machine only) and tagged service, like every nginx
+# handler. The script exits 3 when it had to quarantine a broken homelab drop-in and then
+# reloaded; that is a success here (the quarantine is logged by the script and reported by
+# homelab), so a homelab fault cannot wedge the house updater.
+- name: Reload nginx for hub_contract
+  ansible.builtin.command: /usr/local/sbin/house-nginx-reload
+  register: hub_contract_reload
+  changed_when: true
+  failed_when: hub_contract_reload.rc not in [0, 3]
+  when: common_systemd_init
+  tags:
+    - service

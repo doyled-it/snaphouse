@@ -1,0 +1,60 @@
+---
+# Hub contract v1: the small versioned seam the homelab repo plugs into (design:
+# the homelab-as-code design, section 6; text in docs/cross-repo-features.md, "Hub contract
+# v1"). Hub only. Nothing here is read by snaphouse itself, and the role is inert while
+# /etc/nginx/homelab.d is empty: the include matches no file, and house-nginx-reload does the
+# same plain test and reload every other role used to do.
+#
+# Order matters inside the role: the reload script lands before the include conf, so the
+# first reload that sees the include already has its only reload path installed.
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the hub reload script (the only way to reload nginx on the hub)
+  ansible.builtin.copy:
+    src: house-nginx-reload
+    dest: /usr/local/sbin/house-nginx-reload
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure the homelab drop-in dir exists (empty by default; homelab owns its files)
+  ansible.builtin.file:
+    path: /etc/nginx/homelab.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Debian includes conf.d at http level, so the drop-ins may be whole server blocks.
+- name: Include the homelab drop-ins at http level
+  ansible.builtin.copy:
+    content: |
+      include /etc/nginx/homelab.d/*.conf;
+    dest: /etc/nginx/conf.d/homelab-include.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx for hub_contract
+
+- name: Write the contract version file
+  ansible.builtin.copy:
+    content: "house_contract={{ house_contract_version }}\n"
+    dest: /etc/snaphouse/contract
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the hub contract verify check
+  ansible.builtin.copy:
+    src: verify.d/hub_contract.sh
+    dest: /etc/snaphouse/verify.d/hub_contract.sh
+    owner: root
+    group: root
+    mode: "0755"
