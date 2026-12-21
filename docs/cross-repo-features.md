@@ -1241,6 +1241,56 @@ hub's `homebody-update` path restarts `homebody-matter homebody`, the same unit 
 installs. The on-device check `homebody_status.sh` needs the unit active and `/homebody.json` served
 as a JSON object (it retries 45 s for the first write, then fails naming the missing part).
 
+## Hub contract v1 (snaphouse and homelab)
+
+Design: section 6 of the homelab-as-code design (the homelab repo is the consumer; snaphouse never reads its
+files). The hub (`house`) applies the `hub_contract` role right after `selfupdate`, and installs a small
+versioned seam so homelab can add whole nginx `server {}` blocks without touching snaphouse's config. Pis do
+not apply it. The change is inert while `homelab.d` is empty: the include matches no file and every reload is
+the same test and reload as before.
+
+Files:
+
+- `/etc/snaphouse/contract` holds `house_contract=1` (`house_contract_version` in `vars/all.yml`). Homelab's
+  preflight needs the file present and the number at least 1.
+- `/etc/nginx/homelab.d/`, root-owned 0755, empty by default. Homelab owns every file in it, one
+  `<service>.conf` per service, each holding only complete `server {}` blocks keyed by `server_name` on port 80,
+  with upstream names prefixed `homelab_`. A drop-in includes nothing from outside its own file and never uses
+  `$snaphouse_*` variables or snaphouse snippets (the lesson of snaphouse #249 and #250).
+- `/etc/nginx/conf.d/homelab-include.conf` is the single line `include /etc/nginx/homelab.d/*.conf;`. Debian
+  includes `conf.d` at http level, which is why a drop-in may be a whole server block.
+- `/usr/local/sbin/house-nginx-reload` is the only way anyone reloads nginx on the hub. Every snaphouse nginx
+  reload handler on the hub calls it; the Pis keep the plain service reload.
+- `/etc/snaphouse/verify.d/hub_contract.sh` checks that the three files above exist.
+
+Reload exit codes (part of the contract):
+
+| Code | Meaning |
+|---|---|
+| 0 | `nginx -t` passed and nginx was reloaded. |
+| 3 | `nginx -t` failed only because of `homelab.d`. Its `*.conf` files were moved to `/var/lib/homelab/quarantine/<timestamp>/`, nginx then tested clean and was reloaded. Callers treat 3 as success and report it. |
+| 1 | The config is broken for a reason outside `homelab.d`, the reload itself failed, or the lock could not be taken. Nothing changed: anything moved aside is put back. |
+
+Order inside the script: take the lock, `nginx -t`; on failure move the drop-ins aside, `nginx -t` again; a pass
+means quarantine, reload, exit 3; a fail means restore, exit 1. Snaphouse's updater treats 3 as success, so a
+homelab fault cannot stop the house audio updater.
+
+Lock: `/run/lock/house-apply.lock`. The hub's `snaphouse-update.service` runs
+`flock --timeout 1200 --conflict-exit-code 75 /run/lock/house-apply.lock /usr/bin/env HOUSE_APPLY_LOCK_HELD=1
+/opt/snaphouse/bin/snaphouse update`, with `SuccessExitStatus=75` (a tick that waited 20 minutes is a clean
+skip) and `TimeoutStartSec=40min`. `HOUSE_APPLY_LOCK_HELD=1` tells the script the caller already holds the lock;
+without it the script takes the lock itself, so a hand run waits its turn. The homelab updater uses the same
+lock and wrapper.
+
+Reserved ports: `9100-9199` belong to homelab (9100 is its status listener, serving its own `/status.json` and
+`/targets.json`, never snaphouse's). Ports 53 (DNS) and 2222 (Forgejo SSH on the LAN) are also reserved for
+homelab. Snaphouse's own ports stay below that block (see `vars/all.yml`, 8781 to 8788 and 7000).
+
+Tests: `test_hub_contract_role.py`, `test_house_nginx_reload.py` (fake nginx), `test_hub_reload_wiring.py`,
+`test_role_order.py`, and `tests/container/hub_contract.sh` (real nginx and flock, run by `run.sh` for the hub).
+Rollback is reverting the change; the hub self-updates back. The files the role installed stay on disk until
+removed by hand, which is harmless.
+
 ## Music (hub service and Mac helper)
 
 Design: `docs/superpowers/specs/2026-12-04-apple-music-hub-design.md`. Apple Music from the house page: a helper on the Mac
