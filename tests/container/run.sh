@@ -7,6 +7,7 @@
 # scaffold the roles are empty, so every host must apply cleanly and fast. As
 # roles grow, this is the CI gate that proves the container-testable parts work.
 #
+# The host with hub_contract also gets tests/container/hub_contract.sh (house-nginx-reload).
 # The host with the hub_access role also gets tests/container/one_address.sh: real nginx
 # against the rendered config, for the Cloudflare Access "member" origin rule.
 #
@@ -90,6 +91,14 @@ for host in ${hosts}; do
         echo "==> One-address probe for ${host}"
         if ! bash /repo/tests/container/one_address.sh; then
             echo "!!! one-address probe failed for ${host}" >&2
+            rc=1
+        fi
+    fi
+    # The hub also carries hub contract v1; probe the reload script with real nginx and flock.
+    if python3 -c "import sys, yaml; sys.exit(0 if 'hub_contract' in yaml.safe_load(open('/repo/vars/hosts.yml'))['snaphouse_hosts']['${host}']['roles'] else 1)"; then
+        echo "==> Hub contract probe for ${host}"
+        if ! bash /repo/tests/container/hub_contract.sh; then
+            echo "!!! hub contract probe failed for ${host}" >&2
             rc=1
         fi
     fi

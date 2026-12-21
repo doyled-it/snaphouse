@@ -1,5 +1,97 @@
 #!/usr/bin/env bash
-# Placeholder replaced in the next task: plain test and reload.
-set -euo pipefail
-nginx -t
-systemctl reload nginx
+# house-nginx-reload: the only way to reload nginx on the hub (hub contract v1, installed by
+# roles/hub_contract). Test the config, reload it, and keep a broken homelab drop-in from
+# blocking the house.
+#
+# Exit codes (part of the contract):
+#   0  nginx tested clean and was reloaded.
+#   3  `nginx -t` failed only because of the drop-ins in homelab.d. They were moved to
+#      /var/lib/homelab/quarantine/<timestamp>/, nginx then tested clean and was reloaded.
+#      Callers treat 3 as success and report it.
+#   1  the config is broken for a reason outside homelab.d, or the reload itself failed,
+#      or the apply lock could not be taken. Nothing changed (anything moved is put back).
+#
+# Lock: takes /run/lock/house-apply.lock unless the caller already holds it. The snaphouse
+# update unit sets HOUSE_APPLY_LOCK_HELD=1 because it runs under that same flock.
+#
+# The HOUSE_* variables below exist so the tests can point the script at a scratch directory.
+set -uo pipefail
+
+homelab_d="${HOUSE_HOMELAB_D:-/etc/nginx/homelab.d}"
+quarantine_root="${HOUSE_QUARANTINE_ROOT:-/var/lib/homelab/quarantine}"
+lock_file="${HOUSE_APPLY_LOCK:-/run/lock/house-apply.lock}"
+lock_timeout="${HOUSE_LOCK_TIMEOUT:-1200}"
+
+log() {
+    echo "house-nginx-reload: $*" >&2
+    logger -t house-nginx-reload -- "$*" 2>/dev/null || true
+}
+
+if [ "${HOUSE_APPLY_LOCK_HELD:-}" != "1" ]; then
+    exec 9>"${lock_file}"
+    if ! flock --timeout "${lock_timeout}" 9; then
+        log "could not take the apply lock within ${lock_timeout}s, nothing changed"
+        exit 1
+    fi
+fi
+
+nginx_ok() { nginx -t >/dev/null 2>&1; }
+reload() { systemctl reload nginx; }
+
+if nginx_ok; then
+    if reload; then
+        exit 0
+    fi
+    log "nginx -t passed but the reload failed"
+    exit 1
+fi
+
+# The test failed. Try again with the drop-ins moved aside.
+shopt -s nullglob
+files=("${homelab_d}"/*.conf)
+shopt -u nullglob
+if [ "${#files[@]}" -eq 0 ]; then
+    log "nginx -t failed and homelab.d has no files, nothing changed"
+    exit 1
+fi
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+dest="${quarantine_root}/${stamp}"
+if ! mkdir -p "${dest}"; then
+    log "could not create ${dest}, nothing changed"
+    exit 1
+fi
+
+restore() {
+    local f
+    for f in "${moved[@]}"; do
+        mv -- "${dest}/$(basename -- "${f}")" "${f}" || log "could not restore ${f}"
+    done
+    rmdir "${dest}" 2>/dev/null || true
+}
+
+moved=()
+for f in "${files[@]}"; do
+    if mv -- "${f}" "${dest}/"; then
+        moved+=("${f}")
+    else
+        log "could not move ${f} aside"
+        restore
+        exit 1
+    fi
+done
+
+if ! nginx_ok; then
+    log "nginx -t still fails without homelab.d, the break is outside it; drop-ins restored"
+    restore
+    exit 1
+fi
+
+if ! reload; then
+    log "reload failed after quarantine; drop-ins restored"
+    restore
+    exit 1
+fi
+
+log "quarantined ${#moved[@]} homelab drop-in(s) to ${dest} and reloaded nginx"
+exit 3
