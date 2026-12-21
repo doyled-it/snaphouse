@@ -6,6 +6,19 @@
   # A notified handler ignores --skip-tags, so the gate is the when: it reloads
   # only where systemd is PID 1, never in the CI container. The service tag
   # still marks it as a service action for a real-host --skip-tags service run.
-  when: common_systemd_init
+  # On the hub the twin handler below runs instead: every hub reload goes through
+  # house-nginx-reload (hub contract v1).
+  when: common_systemd_init and not snaphouse_hub_contract
+  tags:
+    - service
+
+- name: Reload nginx via house-nginx-reload
+  ansible.builtin.command: /usr/local/sbin/house-nginx-reload
+  listen: Reload nginx
+  register: house_nginx_reload
+  changed_when: true
+  # Exit 3 means a broken homelab drop-in was quarantined and nginx reloaded: success.
+  failed_when: house_nginx_reload.rc not in [0, 3]
+  when: common_systemd_init and snaphouse_hub_contract
   tags:
     - service
