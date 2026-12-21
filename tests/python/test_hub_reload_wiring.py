@@ -87,3 +87,17 @@ def test_pi_unit_is_unchanged():
     assert "ExecStart=/opt/snaphouse/bin/snaphouse update" in text.splitlines()
     for needle in ("flock", "SuccessExitStatus", "TimeoutStartSec", "HOUSE_APPLY_LOCK_HELD"):
         assert needle not in text
+
+
+def test_no_script_reload_handler_sets_environment():
+    """HOUSE_APPLY_LOCK_HELD=1 reaches house-nginx-reload only by inheritance: unit, snaphouse
+    update, ansible-playbook, handler. An `environment:` on a handler would drop it and the hub
+    would wait out its own apply lock (review finding 2)."""
+    seen = 0
+    for path in handler_files():
+        for h in handlers(path):
+            cmd = h.get("ansible.builtin.command")
+            if cmd == SCRIPT:
+                seen += 1
+                assert "environment" not in h, (path, h["name"])
+    assert seen >= 8  # seven roles plus the hub_contract handler

@@ -7,6 +7,8 @@
   ansible.builtin.command: /usr/local/sbin/house-nginx-reload
   register: hub_contract_reload
   changed_when: true
+  # Never add `environment:` here: HOUSE_APPLY_LOCK_HELD=1 reaches the script by inheritance from the
+  # update unit, and dropping it would make the hub wait on its own apply lock (a test pins this).
   failed_when: hub_contract_reload.rc not in [0, 3]
   when: common_systemd_init
   tags:

@@ -19,6 +19,8 @@
   listen: Reload nginx for hub_pairing
   register: house_nginx_reload
   changed_when: true
+  # Never add `environment:` here: HOUSE_APPLY_LOCK_HELD=1 reaches the script by inheritance from the
+  # update unit, and dropping it would make the hub wait on its own apply lock (a test pins this).
   # Exit 3 means a broken homelab drop-in was quarantined and nginx reloaded: success.
   failed_when: house_nginx_reload.rc not in [0, 3]
   when: common_systemd_init and snaphouse_hub_contract
