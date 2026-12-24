@@ -1,0 +1,13 @@
+[Unit]
+Description=snaphouse weekly vulnerability scan (debsecan, and trivy on the hub)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/snaphouse
+# debsecan fetches Debian's tracker data; on the hub trivy refreshes its database and scans each
+# running image, which can take a while on a small machine.
+ExecStart=/opt/snaphouse/bin/snaphouse scan run
+TimeoutStartSec=2h
+Nice=10

@@ -1,0 +1,11 @@
+[Unit]
+Description=snaphouse weekly vulnerability scan ({{ maint_scan_weekday }} {{ maint_scan_time }})
+
+[Timer]
+# Monday at noon, the same time on every host (the scan only reads). Not Persistent: a missed
+# scan waits for the next Monday.
+OnCalendar={{ maint_scan_weekday }} *-*-* {{ maint_scan_time }}:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

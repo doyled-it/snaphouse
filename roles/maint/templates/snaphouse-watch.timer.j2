@@ -1,0 +1,12 @@
+[Unit]
+Description=snaphouse disk and memory check, every 10 minutes
+
+[Timer]
+# The memory check needs three bad samples in a row, so the spacing is the rule: ten minutes
+# after the last run finished. Not Persistent: a missed run is not made up.
+OnBootSec=10min
+OnUnitActiveSec=10min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
