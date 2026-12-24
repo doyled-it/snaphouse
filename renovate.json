@@ -1,0 +1,117 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "timezone": "America/Los_Angeles",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "pep621",
+    "custom.regex"
+  ],
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 5,
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "minimumReleaseAge": "3 days",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false,
+    "labels": [
+      "needs-owner"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "security"
+    ],
+    "minimumReleaseAge": "0 days",
+    "schedule": [
+      "at any time"
+    ],
+    "automerge": false
+  },
+  "osvVulnerabilityAlerts": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "AirPlay receiver image: tag and digest move together",
+      "managerFilePatterns": [
+        "/^vars/all\\.yml$/"
+      ],
+      "matchStrings": [
+        "shairport_image_repo: \"(?<depName>[^\"]+)\"\\nshairport_image_tag: \"(?<currentValue>[^\"]+)\"\\nshairport_image_digest: \"(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Patch updates merge on their own once CI is green",
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Minor and major updates wait for the owner",
+      "matchUpdateTypes": [
+        "minor",
+        "major",
+        "digest"
+      ],
+      "automerge": false,
+      "labels": [
+        "needs-owner"
+      ]
+    },
+    {
+      "description": "The bot's own action runs with the owner's token, so a person merges bumps to it",
+      "matchPackageNames": [
+        "renovatebot/github-action"
+      ],
+      "automerge": false,
+      "labels": [
+        "needs-owner"
+      ]
+    },
+    {
+      "description": "Held by the weekly window until the hub Debian upgrade is done; never bumped by a bot",
+      "matchPackageNames": [
+        "docker.io",
+        "containerd",
+        "runc",
+        "docker-compose-plugin",
+        "docker-buildx-plugin"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Excluded from every automatic update; the owner schedules these",
+      "matchPackageNames": [
+        "cloudflared",
+        "cloudflare/cloudflared"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Version plus checksum pins that stay manual",
+      "matchPackageNames": [
+        "astral-sh/uv",
+        "badaix/snapcast",
+        "ente-io/ente",
+        "aquasecurity/trivy"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The renderer pin has its own flow (render-pin.yml and tools/check-render-pin.py)",
+      "matchPackageNames": [
+        "doyled-it/nightstand",
+        "nightstand"
+      ],
+      "enabled": false
+    }
+  ]
+}
