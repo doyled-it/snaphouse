@@ -119,6 +119,16 @@ def test_apt_keeps_downloaded_debs_and_never_autocleans():
     assert by_dest("/etc/apt/apt.conf.d/53snaphouse-maint")["src"] == "53snaphouse-maint.j2"
 
 
+def test_the_apt_cache_drop_in_exists_only_while_the_window_is_enabled():
+    """With maint_enabled false the daily security updates must not pile up .debs."""
+    path = "/etc/apt/apt.conf.d/53snaphouse-maint"
+    (install,) = [t for t in tasks() if module_args(t).get("dest") == path]
+    assert "maint_enabled" in str(install["when"]) and "not" not in str(install["when"])
+    (remove,) = [t for t in tasks() if module_args(t).get("path") == path]
+    assert module_args(remove)["state"] == "absent"
+    assert "not" in str(remove["when"]) and "maint_enabled" in str(remove["when"])
+
+
 def test_daily_unattended_upgrades_is_unchanged_security_only():
     text = (REPO / "roles/common/templates/52snaphouse-unattended-upgrades.j2").read_text()
     assert "Debian-Security" in text and "Raspberry" not in text and "Docker" not in text

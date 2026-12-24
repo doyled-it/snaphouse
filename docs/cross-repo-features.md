@@ -1299,9 +1299,10 @@ saved before the upgrade from `apt-get -s dist-upgrade` (the cached `.deb`, else
 because repos drop old versions after `apt-get update`. A stamp
 (`rollback-done`) stops a second rollback; the next failure alerts that the owner is needed.
 
-The role ships disabled (`maint_enabled: false` in `vars/all.yml`): units, settings (`/etc/snaphouse/maint.json`) and
-the apt config (`/etc/apt/apt.conf.d/53snaphouse-maint`, keep downloaded debs) are installed, and the timer is stopped
-and disabled. Slots (`maint_slots`, Tuesday, `Persistent=false`): office 02:00, nightstand 02:20, panel 02:40, house
+The role ships disabled (`maint_enabled: false` in `vars/all.yml`): units and settings (`/etc/snaphouse/maint.json`)
+are installed, and the timer is stopped and disabled. The apt config that keeps downloaded debs
+(`/etc/apt/apt.conf.d/53snaphouse-maint`) exists only while `maint_enabled` is true; disabled, the role removes it so the
+daily security updates do not pile up cached packages. Slots (`maint_slots`, Tuesday, `Persistent=false`): office 02:00, nightstand 02:20, panel 02:40, house
 03:00, each before that host's daily reboot. Hard stop 05:00 (`maint_hard_stop`): a window that starts later is skipped
 with an alert. Daily unattended-upgrades is unchanged (Debian-Security only), and a window cancels its own pending
 daily reboot with `shutdown -c` before it reboots itself.

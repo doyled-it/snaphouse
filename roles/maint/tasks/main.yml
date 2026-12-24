@@ -35,7 +35,8 @@
 
 # Keep downloaded .deb files and never let the periodic autoclean throw them away (the window
 # copies from this cache when it can; the rollback itself uses its own saved copies).
-# Daily unattended-upgrades is unchanged (Debian-Security only).
+# Only while the window is enabled: with it off nothing runs `apt-get clean`, so the daily
+# security updates would pile up .debs. Daily unattended-upgrades is unchanged (Debian-Security only).
 - name: Keep downloaded packages for the window's rollback
   ansible.builtin.template:
     src: 53snaphouse-maint.j2
@@ -43,6 +44,13 @@
     owner: root
     group: root
     mode: "0644"
+  when: maint_enabled | bool
+
+- name: Drop the keep-packages setting while the window is disabled
+  ansible.builtin.file:
+    path: /etc/apt/apt.conf.d/53snaphouse-maint
+    state: absent
+  when: not (maint_enabled | bool)
 
 - name: Install the window settings
   ansible.builtin.template:

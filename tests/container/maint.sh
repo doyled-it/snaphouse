@@ -28,7 +28,12 @@ fi
 
 check "timer slot" "OnCalendar=Tue *-*-* ${slot}:00" "$(grep '^OnCalendar=' /etc/systemd/system/snaphouse-maint.timer)"
 check "timer is not enabled" "0" "$(find /etc/systemd/system/timers.target.wants -name 'snaphouse-maint*' 2>/dev/null | wc -l | tr -d ' ')"
-check "apt keeps debs" "1" "$(grep -c '^APT::Keep-Downloaded-Packages "true";' /etc/apt/apt.conf.d/53snaphouse-maint)"
+enabled="$(python3 -c "import yaml; print(str(yaml.safe_load(open('/repo/vars/all.yml'))['maint_enabled']).lower())")"
+if [[ "${enabled}" == "true" ]]; then
+    check "apt keeps debs" "1" "$(grep -c '^APT::Keep-Downloaded-Packages "true";' /etc/apt/apt.conf.d/53snaphouse-maint)"
+else
+    check "apt keeps no debs while disabled" "0" "$(test -e /etc/apt/apt.conf.d/53snaphouse-maint && echo 1 || echo 0)"
+fi
 check "settings say hub or not" "${is_hub}" "$(python3 -c "import json; print(str(json.load(open('/etc/snaphouse/maint.json'))['is_hub']).lower())")"
 check "state dir mode" "700" "$(stat -c '%a' /var/lib/snaphouse/maint)"
 check "verify check passes" "0" "$(rc_of bash /etc/snaphouse/verify.d/maint.sh)"
