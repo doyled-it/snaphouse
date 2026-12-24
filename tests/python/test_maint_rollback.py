@@ -205,3 +205,64 @@ def test_a_corrupt_pending_marker_is_treated_as_an_ordinary_boot(tmp_path):
     b.paths.pending.write_text("{not json")
     assert b.run().ok
     assert not b.system.has("dpkg", "-i")
+
+
+def _hold_lock(b):
+    import fcntl
+
+    held = open(b.paths.lock, "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    return held
+
+
+def test_the_rollback_waits_for_the_apply_lock_then_succeeds(tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    b = Boot(tmp_path, verify=(False, True))
+    b.config = maint.Config(lock_wait_s=5)
+    held = _hold_lock(b)
+    seen = []
+    b.system.on_call = lambda argv: argv[0] == "dpkg" and seen.append(_lock_state(b))
+
+    def release():
+        time.sleep(0.3)
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+
+    threading.Thread(target=release).start()
+    started = time.monotonic()
+    b.run()
+    assert time.monotonic() - started >= 0.25
+    assert b.system.has("dpkg", "-i") and seen == ["held"]
+    assert b.paths.rollback_stamp.exists()
+
+
+def _lock_state(b):
+    import fcntl
+
+    other = open(b.paths.lock, "w")
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return "free"
+    except BlockingIOError:
+        return "held"
+    finally:
+        other.close()
+
+
+def test_a_rollback_that_cannot_get_the_lock_alerts_and_does_not_loop(tmp_path):
+    b = Boot(tmp_path, verify=(False,))
+    b.config = maint.Config(lock_wait_s=0.2)
+    held = _hold_lock(b)
+    try:
+        result = b.run()
+    finally:
+        held.close()
+    assert not result.ok
+    assert not b.system.has("dpkg") and not b.system.has("systemctl", "reboot")
+    assert not b.paths.pending.exists() and not b.paths.rollback_stamp.exists()
+    (alert,) = b.notify.alerts
+    assert "needs the owner" in alert["title"] and "lock" in alert["message"]
+    assert b.notify.records

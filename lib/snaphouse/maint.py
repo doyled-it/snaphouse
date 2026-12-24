@@ -1,8 +1,8 @@
 """snaphouse maint: the weekly update window, and the check after its reboot.
 
 One night a week each Debian host runs `snaphouse maint run` from its own systemd
-timer. It upgrades every apt origin (Debian, Debian-Security, Raspberry Pi
-Foundation, Docker CE), reboots once when the upgrade asks for it, and reports to
+timer. It runs a plain apt dist-upgrade over the sources the host already has,
+reboots once when the upgrade asks for it, and reports to
 ntfy. After the reboot `snaphouse maint verify-after-boot` checks the machine and
 rolls the upgrade back when the machine is unhealthy (see the second half of this
 module). The design is in the maintenance-windows design note; the contract the
@@ -191,6 +191,10 @@ class DirHooks:
 
     def post_boot(self) -> list[tuple[str, int]]:
         return self._run_dir(self.paths.post_boot_dir)
+
+
+# A dry run waits this long for the apply lock, then says it is busy.
+DRY_RUN_LOCK_WAIT_S = 10
 
 
 @contextlib.contextmanager
@@ -389,6 +393,8 @@ def _deb_name(pkg: dict) -> str:
 def _saved_deb(directory: Path, name: str) -> Path | None:
     """The saved file for a package: `<name>_*.deb`, whichever tool wrote it."""
     base = name.split(":")[0]
+    # The first match wins. These hosts are single-arch, so one name never has two saved
+    # files; a multi-arch host would need the arch matched here.
     for deb in sorted(directory.glob("*.deb")):
         if deb.name.startswith(base + "_"):
             return deb
@@ -496,12 +502,18 @@ def run_window(
         return result
 
     if start >= hard_stop:
-        return fail("the window start was missed (after the hard stop), nothing was upgraded", title="window missed")
+        result = fail("the window start was missed (after the hard stop), nothing was upgraded", title="window missed")
+        send_record(notify, host, clock.now(), result, disk_pct(), paths)
+        return result
 
     holds = _Holds(apt)
-    with lock(paths.lock, 0 if dry_run else config.lock_wait_s) as got, holds:
+    with lock(paths.lock, DRY_RUN_LOCK_WAIT_S if dry_run else config.lock_wait_s) as got, holds:
         if not got:
-            return fail("could not take the apply lock in time, nothing was upgraded")
+            if dry_run:
+                return fail("the apply lock is busy (an update is running), try again in a moment")
+            result = fail("could not take the apply lock in time, nothing was upgraded")
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
 
         if dry_run:
             proc = apt(["apt-get", "-s", "-o", "DPkg::Lock::Timeout=600", "dist-upgrade"])
@@ -553,6 +565,10 @@ def run_window(
             result = fail("apt-get dist-upgrade failed")
             send_record(notify, host, clock.now(), result, disk_pct(), paths)
             return result
+
+        # The rollback copies were saved before the upgrade, so the downloaded debs are no
+        # longer needed. Without this the cache grows by a week of upgrades on SD-card Pis.
+        apt(["apt-get", "clean"])
 
         after = installed_versions(apt)
         result.changed = changed_packages(before, after)
@@ -636,6 +652,9 @@ def rollback(paths: Paths, changed: list[dict], apt, day: str) -> tuple[bool, li
     names: list[str] = []
     missing: list[str] = []
     for pkg in changed:
+        # A package the window newly installed has no old version and is left in place. If it
+        # depends on a library this rollback downgrades, the `apt-get -s install` check below can
+        # fail and the whole rollback reports "needs the owner". That is a known limit, not a bug.
         if not pkg.get("old"):
             continue
         deb = _saved_deb(directory, pkg["name"]) if directory.is_dir() else None
@@ -683,6 +702,7 @@ def verify_after_boot(
     host: str | None = None,
     verify: Callable[[], tuple[bool, str]] = _real_verify,
     disk_pct: Callable[[], int] = disk_used_pct,
+    lock=file_lock,
 ) -> Result:
     """Check the machine after a boot and roll the window back when it is unhealthy.
 
@@ -754,8 +774,17 @@ def verify_after_boot(
         send_record(notify, host, clock.now(), result, disk_pct(), paths)
         return result
 
-    did, rolled, missing = rollback(paths, result.changed, apt, pending.get("date", ""))
+    # The rollback runs apt and dpkg, so it takes the same apply lock as the window and the
+    # self-update ticks (which can start 15 minutes after boot).
+    lock_timeout = False
+    with lock(paths.lock, config.lock_wait_s) as got:
+        if got:
+            did, rolled, missing = rollback(paths, result.changed, apt, pending.get("date", ""))
+        else:
+            did, rolled, missing, lock_timeout = False, [], [], True
     missing_text = f" No saved copy, so not rolled back: {', '.join(missing)}." if missing else ""
+    if lock_timeout:
+        missing_text = " The apply lock stayed busy, so no rollback was tried."
     if not did:
         paths.pending.unlink(missing_ok=True)
         _safe_notify(

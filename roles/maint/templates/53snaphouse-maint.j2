@@ -1,7 +1,8 @@
 // Managed by snaphouse (maint role). Do not edit by hand.
 //
 // The weekly maintenance window may need to reinstall the versions it replaced, so downloaded
-// .deb files are kept and the periodic autoclean is off. Daily unattended-upgrades is not
+// .deb files are kept while it runs and the periodic autoclean is off. The window runs
+// `apt-get clean` itself once an upgrade succeeds, so the cache stays bounded. Daily unattended-upgrades is not
 // changed by this file: it stays Debian-Security only.
 APT::Keep-Downloaded-Packages "true";
 Binary::apt::APT::Keep-Downloaded-Packages "true";

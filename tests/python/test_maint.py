@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import threading
@@ -277,6 +278,63 @@ def test_a_lock_that_never_frees_alerts_and_runs_nothing(world):
     assert not result.ok
     assert world.system.calls == []
     assert world.notify.alerts
+
+
+def test_a_lock_timeout_leaves_a_log_record(world):
+    world.config = maint.Config(lock_wait_s=0.1)
+    held = open(world.paths.lock, "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        world.run()
+    finally:
+        held.close()
+    assert world.notify.alerts
+    (record,) = world.notify.records
+    assert record["ok"] is False
+
+
+def test_a_late_start_leaves_a_log_record(tmp_path):
+    w = World(tmp_path, start=datetime(2026, 12, 29, 5, 30, 0))
+    result = w.run()
+    assert not result.ok
+    assert w.notify.alerts
+    (record,) = w.notify.records
+    assert record["ok"] is False
+
+
+def test_dry_run_waits_a_few_seconds_for_the_lock_and_says_when_it_is_busy(world, capsys):
+    waits = []
+
+    @contextlib.contextmanager
+    def busy(path, wait_s):
+        waits.append(wait_s)
+        yield False
+
+    result = world.run(dry_run=True, lock=busy)
+    assert waits == [maint.DRY_RUN_LOCK_WAIT_S] and maint.DRY_RUN_LOCK_WAIT_S == 10
+    assert not result.ok
+    assert "busy" in capsys.readouterr().err
+    assert world.notify.sent == [] and world.system.calls == []
+
+
+def test_the_apt_cache_is_cleaned_after_a_successful_upgrade(world):
+    result = world.run()
+    assert result.ok
+    s = world.system
+    assert s.index("apt-get", "clean") > next(i for i, c in enumerate(s.calls) if "dist-upgrade" in c and "-s" not in c)
+
+
+def test_the_apt_cache_is_not_cleaned_when_the_window_aborts(tmp_path):
+    for setup in ("update", "removal", "upgrade"):
+        w = World(tmp_path / setup)
+        if setup == "update":
+            w.system.rc[("apt-get", "update")] = [(1, "E: failed")]
+        elif setup == "removal":
+            w.system.removals = ["oldpkg"]
+        else:
+            w.system.rc[("apt-get", "-y")] = [(1, "E: failed")]
+        assert not w.run().ok
+        assert not w.system.has("apt-get", "clean"), setup
 
 
 # Reboot decisions.

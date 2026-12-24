@@ -1678,9 +1678,10 @@ and `/etc/snaphouse/maint.json` but leaves the timer stopped. Rules for anyone c
   rollback source. Before upgrading, the window runs `apt-get -s dist-upgrade` and saves the `.deb` of every package it
   would replace under `/var/lib/snaphouse/maint/rollback/<date>/` (copied from `/var/cache/apt/archives` when still there,
   else rebuilt with `dpkg-repack`, which the `maint` role installs; the last two windows are kept). The pre-window versions
-  are also in `pre-<date>.txt`. `verify-after-boot` checks `apt-get -s install` for conflicts, then reinstalls the saved files
+  are also in `pre-<date>.txt`. `verify-after-boot` takes the same apply lock (waiting up to `lock_wait_s`, else it alerts "needs the owner" and tries nothing) before it runs apt or dpkg, checks `apt-get -s install` for conflicts, then reinstalls the saved files
   with `dpkg -i` once. The `rollback-done` stamp stops a loop, and a package with no saved copy is named in the alert
   (partial rollback). Post-boot hooks alert and never roll back.
+- **The apt cache is cleaned after a good upgrade.** The window runs `apt-get clean` once `dist-upgrade` succeeds (never on an abort path), since the rollback copies were saved before it. `--dry-run` waits up to 10 s for the lock and says when it is busy. A missed start or a lock timeout also sends a log record.
 - **Within a release only.** The window runs plain `apt-get dist-upgrade` over the sources the host already has (there is no
   origin list to maintain; daily unattended-upgrades keeps its own Security-only pattern). It never edits apt sources or the
   codename, and it stops with an alert before upgrading when `apt-get -s dist-upgrade` shows any `Remv`. The file
