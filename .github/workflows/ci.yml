@@ -78,8 +78,8 @@ jobs:
   container-apply:
     runs-on: ubuntu-latest
     strategy:
-      # The house is not on one Debian codename: the hub runs bookworm and the
-      # Pis run trixie, and a bookworm .deb will not install on trixie. Apply on
+      # The house is not on one Debian codename: the hub is moving from bookworm
+      # to trixie (both are supported meanwhile) and the Pis run trixie, and a bookworm .deb will not install on trixie. Apply on
       # both so the per-machine codename selection and the trixie checksums are
       # exercised (the container is amd64, so this covers the amd64 side of each).
       fail-fast: false

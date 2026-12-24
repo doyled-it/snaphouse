@@ -25,6 +25,15 @@
 # uv is installed by the common role. Gated on a real systemd machine: the CI
 # container mounts the repo read-only at a different path and never runs the CLI,
 # and on a real machine the checkout is at /opt/snaphouse.
+#
+# The venv follows the system python (bin/python links to /usr/bin/python3). When
+# an OS upgrade changes its minor version (3.11 to 3.13 on the hub's move to
+# trixie), the next plain `uv sync` notices, rebuilds the venv and reinstalls the
+# packages (observed once in a bookworm container upgraded to trixie; the
+# hub runbook falls back to removing the venv). Do not add
+# --no-sync, --inexact or a pinned --python here, and never hardcode an
+# interpreter minor version in a unit or script: tests/python/
+# test_venv_survives_python_change.py pins both.
 - name: Sync the on-device Python venv
   ansible.builtin.command:
     # The hub adds the `hub` extra (Pillow, for AirPlay cover downscaling in

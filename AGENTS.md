@@ -178,7 +178,7 @@ interference (the 2026-12-14 cut-out left no record). It is read only: it never 
 snapserver. It reads `bt_receive_adapter` from `local.yml`, lists that adapter's connected devices with
 `bluetoothctl devices Connected` every 10 s, and while one is connected samples it every 5 s with
 `btmgmt --index N conn-info <addr>` (N from `resolve_adapter`). Formats were checked against the BlueZ 5.66 source
-(Debian 12). With nothing connected it does one `bluetoothctl` run every 10 s and nothing else. It runs as root (the
+(Debian 12; Debian 13's BlueZ 5.82 is expected to print the same, not yet checked on the device). With nothing connected it does one `bluetoothctl` run every 10 s and nothing else. It runs as root (the
 mgmt socket needs CAP_NET_ADMIN), boxed in by systemd (`ProtectSystem=strict`, no writable paths).
 
 Journal lines (tag `snaphouse-bt-signal`; the phone's alias is logged, its address never is):
