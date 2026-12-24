@@ -1330,7 +1330,17 @@ watch goes to the log topic at priority min:
 (`/var/lib/snaphouse/notify-spool`, 50 messages, never the URL or token) and is flushed on the next send. The caller
 never fails because of ntfy.
 
-Tests: `test_notify.py`, `test_maint.py`, `test_maint_rollback.py`, `test_maint_role.py`, and `tests/container/maint.sh`
+Watch and scan records. `snaphouse-watch.timer` (every 10 minutes) and `snaphouse-scan.timer` (Monday 12:00) ship
+disabled with the window (`maint_enabled`). A `watch` record is sent only when a disk or memory alert or recovery goes
+out (`ok` false for an alert, true for a recovery, `disk_pct` the reading); a `scan` record goes out every run
+(`ok` false when a tool failed, `cve_high` the number of open high urgency findings, `disk_pct` 0). The other fields
+keep their values from the `maint` record (`upgraded` 0, both booleans false). Alerts: disk over 85 percent (high, once
+a day), sustained memory trouble (high, once per episode, then a default priority recovery), new high severity scan
+findings (high), "scan incomplete" (default). The homelab summary may read the `scan` and `watch` records like any
+other. Scan covers Debian packages through `debsecan` (no data for Raspberry Pi packages) and, on the hub, running
+container images through `trivy`.
+
+Tests: `test_notify.py`, `test_maint.py`, `test_maint_rollback.py`, `test_maint_role.py`, `test_watch.py`, `test_scan.py`, `test_maint_scan_role.py`, and `tests/container/maint.sh`
 (real apply per host, run by `run.sh`).
 
 Reserved ports: `9100-9199` belong to homelab (9100 is its status listener, serving its own `/status.json` and

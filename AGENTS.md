@@ -57,6 +57,9 @@ the last-good commit if the apply or verify fails.
   (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`);
   the hub also reaches the garage door board on the LAN (TCP 6053) and
   the ntfy server (named only in local config);
+  the hub also pulls trivy's vulnerability database from `ghcr.io` (and its blob host
+  `pkg-containers.githubusercontent.com`) for the weekly scan, and every Debian machine's `debsecan` reads Debian's
+  security tracker at `security-tracker.debian.org` (GET, https, once a week);
   homebody's litter module also reaches Whisker for the litter box account:
   `ub.prod.iothings.site`, `pet-profile.iothings.site` and Cognito's sign-in endpoint
   `cognito-idp.us-east-1.amazonaws.com`;
@@ -1691,6 +1694,27 @@ and `/etc/snaphouse/maint.json` but leaves the timer stopped. Rules for anyone c
 - **ntfy never blocks.** `lib/snaphouse/notify.py` never raises, spools up to 50 messages (title, body, priority and topic
   key only, never the URL or token) and flushes them on the next send. URL, token and topics live only in the untracked
   `local.yml`. A log record carries counts and a host name, never a package version or a hook name.
+- **Watch and scan share the switch.** `snaphouse watch run` (`lib/snaphouse/watch.py`, `snaphouse-watch.timer`, every
+  10 minutes) and `snaphouse scan run` (`lib/snaphouse/scan.py`, `snaphouse-scan.timer`, Monday 12:00 local) ship disabled
+  and start with `maint_enabled`. Both exit 0 whatever happens and never fail a machine; ntfy trouble never matters.
+  - *Watch.* Root filesystem over 85 percent alerts once a calendar day while over. Memory: with
+    `/proc/pressure/memory`, `some avg60` above 20; without it (the Pis' kernels have PSI off) MemAvailable under 10
+    percent of MemTotal, or under 25 percent with swap use over 50 percent (swap alone is not a trigger: a Pi's small swap sits
+    above half with RAM free). Three bad samples in a row alert once for the episode and the first
+    good sample sends a recovery note. State `/var/lib/snaphouse/watch.json` (0600, atomic; a corrupt file is reset). A
+    send that did not go out is not remembered, so the next run retries; but when ntfy is configured (`notify.configured()`)
+    notify has spooled it, so it counts as delivered and an outage yields one spooled alert, not one per run. An alert or recovery also leaves a `watch` record on the log topic.
+  - *Scan.* `debsecan --suite <codename> --only-fixed --format summary`, kept to lines saying "high urgency" (the
+    `packages` format has no urgency), plus on the hub `trivy image --quiet --ignore-unfixed --severity HIGH,CRITICAL
+    --format json --db-repository ghcr.io/aquasecurity/trivy-db:2 --skip-version-check` for each distinct image `docker ps`
+    lists (the pinned DB repository keeps ghcr.io the only database host; trivy's default tries `mirror.gcr.io` first). Only findings absent from last week's
+    `/var/lib/snaphouse/scan.json` (0600, atomic) alert, at high priority, cut at 30 lines. A tool that fails keeps its
+    source's old findings and sends one default priority "scan incomplete" notice. Every run leaves a `scan` record with
+    `cve_high`. Limit stated, not hidden: Debian's tracker has no entry for Raspberry Pi Foundation packages.
+  - *Pins.* `debsecan` comes from apt on every host. trivy is a GitHub release pinned by `trivy_version` and
+    `trivy_sha256` (per arch) in `vars/all.yml`, installed on the hub only and skipped when the version matches. Bump the
+    version and both sums together from the release's `trivy_<version>_checksums.txt`.
+  - Tests: `test_watch.py`, `test_scan.py`, `test_maint_scan_role.py` (fake runners, canned debsecan and trivy output).
 - **The hub always says it rebooted** ("the app needs unlocking"), because a reboot locks an app the owner unlocks by hand.
 - **A new check** installs with the usual static `dest` and the `snaphouse-managed-check` marker (`maint.sh`).
   `tests/container/maint.sh` probes the real apply for each host.

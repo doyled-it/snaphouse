@@ -50,6 +50,21 @@ maint_lock_wait_s: 1800
 # The Docker engine stack (docker.io, containerd, runc, the compose and buildx plugins) is held on the
 # hub for the length of a window and released after; it moves only by a deliberate change.
 maint_hold_docker: true
+# Watch (roles/maint, lib/snaphouse/watch.py): disk and memory checks every 10 minutes, and the weekly scan
+# (lib/snaphouse/scan.py: debsecan on every host, trivy on the hub). Both ship disabled with the window: the same
+# maint_enabled switch starts their timers.
+maint_scan_weekday: Mon
+maint_scan_time: "12:00"
+# trivy (hub only) is a pinned GitHub release, same rule as uv_version above. Sums are the SHA-256 of
+# trivy_<version>_<asset>.tar.gz, copied from the release's trivy_<version>_checksums.txt and re-computed on the
+# downloaded files. Update version and both sums together.
+trivy_version: "0.77.0"
+trivy_asset:
+  x86_64: "Linux-64bit"
+  aarch64: "Linux-ARM64"
+trivy_sha256:
+  x86_64: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  aarch64: "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
 # Snapcast meta stream: AirPlay is listed before Bluetooth, so AirPlay wins a tie
 # when both senders are active. Both the AirPlay and Bluetooth sinks advertise as
 # "House".

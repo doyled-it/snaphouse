@@ -22,6 +22,8 @@ commands:
   feed      set up the Claude usage feed secret (hub): setup | rotate | status
   music     set up the Mac music helper secret (hub): setup | rotate | status
   maint     weekly update window: run | verify-after-boot | status
+  watch     disk and memory check (timer, every 10 minutes): run
+  scan      weekly vulnerability scan: run
 EOF
 }
 
@@ -29,7 +31,7 @@ EOF
 # usage and exits 2 (see main).
 wired_command() {
     case "$1" in
-        pair | update | verify | status | printer | feed | music | maint) return 0 ;;
+        pair | update | verify | status | printer | feed | music | maint | watch | scan) return 0 ;;
         *) return 1 ;;
     esac
 }

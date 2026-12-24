@@ -6,11 +6,13 @@
 # stopped and disabled until a later PR flips the flag after the owner's dry run.
 
 # dpkg-repack rebuilds the .deb of an installed package whose file is no longer cached, so the
-# window can save a rollback copy of everything it is about to replace.
+# window can save a rollback copy of everything it is about to replace. debsecan is the weekly
+# scan's package check (Debian's security tracker; it has no data for Raspberry Pi packages).
 - name: Install the packages the window needs
   ansible.builtin.apt:
     name:
       - dpkg-repack
+      - debsecan
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -68,6 +70,60 @@
     group: root
     mode: "0755"
 
+# trivy scans the hub's running container images. Pinned release plus sha256 (vars/all.yml),
+# installed on the hub only; the other hosts have no containers.
+- name: Check the installed trivy version
+  ansible.builtin.command: trivy --version
+  register: maint_trivy_installed
+  changed_when: false
+  failed_when: false
+  when: "'hub_contract' in snaphouse_hosts[snaphouse_host].roles"
+
+- name: Install the pinned trivy release
+  when:
+    - "'hub_contract' in snaphouse_hosts[snaphouse_host].roles"
+    - "('Version: ' ~ trivy_version) not in (maint_trivy_installed.stdout | default(''))"
+  vars:
+    maint_trivy_arch: "{{ {'x86_64': 'x86_64', 'aarch64': 'aarch64'}[ansible_architecture] }}"
+  block:
+    - name: Create a private directory for the trivy download
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: snaphouse-trivy.
+      register: maint_trivy_tmp
+
+    - name: Download the pinned trivy release from GitHub
+      ansible.builtin.get_url:
+        url: "https://github.com/aquasecurity/trivy/releases/download/v{{ trivy_version }}/trivy_{{ trivy_version }}_{{ trivy_asset[maint_trivy_arch] }}.tar.gz"
+        dest: "{{ maint_trivy_tmp.path }}/trivy.tar.gz"
+        # Verified against the digest pinned in vars/all.yml, not one fetched from the same origin.
+        checksum: "sha256:{{ trivy_sha256[maint_trivy_arch] }}"
+        owner: root
+        group: root
+        mode: "0644"
+        timeout: 60
+      register: maint_trivy_download
+      retries: 5
+      delay: 10
+      until: maint_trivy_download is succeeded
+
+    - name: Extract trivy into /usr/local/bin
+      ansible.builtin.unarchive:
+        src: "{{ maint_trivy_tmp.path }}/trivy.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - trivy
+        owner: root
+        group: root
+        mode: "0755"
+  always:
+    - name: Remove the trivy download directory
+      ansible.builtin.file:
+        path: "{{ maint_trivy_tmp.path }}"
+        state: absent
+      when: maint_trivy_tmp.path is defined
+
 - name: Ensure the systemd unit directory exists
   ansible.builtin.file:
     path: /etc/systemd/system
@@ -103,6 +159,42 @@
     mode: "0644"
   notify: Reload systemd for the maintenance window
 
+- name: Install the watch service unit
+  ansible.builtin.template:
+    src: snaphouse-watch.service.j2
+    dest: /etc/systemd/system/snaphouse-watch.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+- name: Install the watch timer unit
+  ansible.builtin.template:
+    src: snaphouse-watch.timer.j2
+    dest: /etc/systemd/system/snaphouse-watch.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+- name: Install the scan service unit
+  ansible.builtin.template:
+    src: snaphouse-scan.service.j2
+    dest: /etc/systemd/system/snaphouse-scan.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+- name: Install the scan timer unit
+  ansible.builtin.template:
+    src: snaphouse-scan.timer.j2
+    dest: /etc/systemd/system/snaphouse-scan.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
 # The units must be known before they are enabled on a first install.
 - name: Reload systemd now if the units changed
   ansible.builtin.meta: flush_handlers
@@ -121,6 +213,25 @@
   ansible.builtin.systemd_service:
     name: snaphouse-maint-verify.service
     enabled: "{{ maint_enabled | bool }}"
+  when: common_systemd_init
+  tags:
+    - service
+
+# The disk and memory check and the weekly scan: both ship disabled, enabled by the same switch.
+- name: Enable the watch timer only when maint_enabled is true
+  ansible.builtin.systemd_service:
+    name: snaphouse-watch.timer
+    enabled: "{{ maint_enabled | bool }}"
+    state: "{{ 'started' if maint_enabled | bool else 'stopped' }}"
+  when: common_systemd_init
+  tags:
+    - service
+
+- name: Enable the scan timer only when maint_enabled is true
+  ansible.builtin.systemd_service:
+    name: snaphouse-scan.timer
+    enabled: "{{ maint_enabled | bool }}"
+    state: "{{ 'started' if maint_enabled | bool else 'stopped' }}"
   when: common_systemd_init
   tags:
     - service

@@ -1,0 +1,9 @@
+[Unit]
+Description=snaphouse disk and memory check (alerts through ntfy)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/snaphouse
+# One reading, then exit. It never fails the machine: errors are logged and the exit status is 0.
+ExecStart=/opt/snaphouse/bin/snaphouse watch run
+Nice=10
