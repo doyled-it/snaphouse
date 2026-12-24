@@ -1251,8 +1251,9 @@ the same test and reload as before.
 
 Files:
 
-- `/etc/snaphouse/contract` holds `house_contract=1` (`house_contract_version` in `vars/all.yml`). Homelab's
-  preflight needs the file present and the number at least 1.
+- `/etc/snaphouse/contract` holds `house_contract=2` (`house_contract_version` in `vars/all.yml`). Homelab's
+  preflight needs the file present and the number at least 1 for nginx drop-ins and at least 2 for the
+  maintenance hooks below. Version 2 only adds the hook directories; every v1 file is unchanged.
 - `/etc/nginx/homelab.d/`, root-owned 0755, empty by default. Homelab owns every file in it, one
   `<service>.conf` per service, each holding only complete `server {}` blocks keyed by `server_name` on port 80,
   with upstream names prefixed `homelab_`. A drop-in includes nothing from outside its own file and never uses
@@ -1261,7 +1262,9 @@ Files:
   includes `conf.d` at http level, which is why a drop-in may be a whole server block.
 - `/usr/local/sbin/house-nginx-reload` is the only way anyone reloads nginx on the hub. Every snaphouse nginx
   reload handler on the hub calls it; the Pis keep the plain service reload.
-- `/etc/snaphouse/verify.d/hub_contract.sh` checks that the three files above exist.
+- `/etc/snaphouse/maint.d/pre-reboot.d/` and `/etc/snaphouse/maint.d/post-boot.d/` (contract v2, root-owned 0755,
+  empty by default; see "Maintenance window and hooks" below). Homelab owns every file in them.
+- `/etc/snaphouse/verify.d/hub_contract.sh` checks that the files and directories above exist.
 
 Reload exit codes (part of the contract):
 
@@ -1275,12 +1278,60 @@ Order inside the script: take the lock, `nginx -t`; on failure move the drop-ins
 means quarantine, reload, exit 3; a fail means restore, exit 1. Snaphouse's updater treats 3 as success, so a
 homelab fault cannot stop the house audio updater.
 
-Lock: `/run/lock/house-apply.lock`. The hub's `snaphouse-update.service` runs
+Lock: `/run/lock/house-apply.lock`. Since the maintenance window every host's `snaphouse-update.service` (not only the hub's) runs
 `flock --timeout 1200 --conflict-exit-code 75 /run/lock/house-apply.lock /usr/bin/env HOUSE_APPLY_LOCK_HELD=1
 /opt/snaphouse/bin/snaphouse update`, with `SuccessExitStatus=75` (a tick that waited 20 minutes is a clean
 skip) and `TimeoutStartSec=40min`. `HOUSE_APPLY_LOCK_HELD=1` tells the script the caller already holds the lock;
-without it the script takes the lock itself, so a hand run waits its turn. The homelab updater uses the same
-lock and wrapper.
+without it the script takes the lock itself, so a hand run waits its turn. The homelab updater and the weekly
+maintenance window use the same lock (the window takes it itself, in Python, and waits up to 30 minutes).
+
+## Maintenance window and hooks (contract v2, snaphouse and homelab)
+
+Design: `orchestration-notes/maint-windows/design.md` in the smart-home notes. Every Debian host (`house`,
+`office`, `nightstand`, `panel`) applies the `maint` role. One night a week a systemd timer runs
+`snaphouse maint run` (`lib/snaphouse/maint.py`): it takes `/run/lock/house-apply.lock`, snapshots the installed
+versions to `/var/lib/snaphouse/maint/pre-<date>.txt`, runs `apt-get update` and `dist-upgrade --force-confold` over every
+source the host already has, within its release (never editing sources; a simulated `Remv` stops the window with an alert; the file `/var/lib/snaphouse/maint/paused` skips it; the Docker engine stack is held for the window on the hub), reboots once when `/run/reboot-required` is set, and reports to ntfy
+(`lib/snaphouse/notify.py`). After the reboot `snaphouse-maint-verify.service` runs `snaphouse maint verify-after-boot`:
+it waits for the host to settle, runs `snaphouse verify` and the post-boot hooks, and when the checks fail it reinstalls
+the replaced package versions with `dpkg -i` once and reboots once. The files come from `/var/lib/snaphouse/maint/rollback/<date>/`,
+saved before the upgrade from `apt-get -s dist-upgrade` (the cached `.deb`, else `dpkg-repack`; the last two windows are kept),
+because repos drop old versions after `apt-get update`. A stamp
+(`rollback-done`) stops a second rollback; the next failure alerts that the owner is needed.
+
+The role ships disabled (`maint_enabled: false` in `vars/all.yml`): units and settings (`/etc/snaphouse/maint.json`)
+are installed, and the timer is stopped and disabled. The apt config that keeps downloaded debs
+(`/etc/apt/apt.conf.d/53snaphouse-maint`) exists only while `maint_enabled` is true; disabled, the role removes it so the
+daily security updates do not pile up cached packages. Slots (`maint_slots`, Tuesday, `Persistent=false`): office 02:00, nightstand 02:20, panel 02:40, house
+03:00, each before that host's daily reboot. Hard stop 05:00 (`maint_hard_stop`): a window that starts later is skipped
+with an alert. Daily unattended-upgrades is unchanged (Debian-Security only), and a window cancels its own pending
+daily reboot with `shutdown -c` before it reboots itself.
+
+Hooks (the hub only, directories made by `hub_contract`; homelab drops executables in them, snaphouse never does):
+
+| Directory | When | Exit codes |
+|---|---|---|
+| `/etc/snaphouse/maint.d/pre-reboot.d/` | before the window reboots the hub, in name order | 0 go. 75 means busy: the reboot waits and the hooks run again until `maint_reboot_defer_until` (04:30), then the reboot is skipped and an alert is sent. Any other nonzero is logged and ignored. |
+| `/etc/snaphouse/maint.d/post-boot.d/` | after the hub is back and its own checks ran | Nonzero alerts. It never triggers a rollback. |
+
+The hub always sends "hub rebooted, the app needs unlocking" after a window reboot. A hook that hangs is killed after its
+timeout and counts as an ordinary failure.
+
+ntfy (settings only in the untracked `/etc/snaphouse/local.yml`: `ntfy_url`, `ntfy_token`, `ntfy_alert_topic` default
+`homelab-alerts`, `ntfy_log_topic` default `house-maint`). Alerts go to the alert topic. One record per window, scan or
+watch goes to the log topic at priority min:
+
+```json
+{"v": 1, "host": "office", "kind": "maint", "ts": "2026-12-29T02:14:03Z", "ok": true, "upgraded": 12,
+ "rebooted": true, "rolled_back": false, "cve_high": 0, "disk_pct": 41}
+```
+
+`kind` is `maint`, `scan` or `watch`; `host` is the machine's own name. A send that cannot reach ntfy goes to a spool
+(`/var/lib/snaphouse/notify-spool`, 50 messages, never the URL or token) and is flushed on the next send. The caller
+never fails because of ntfy.
+
+Tests: `test_notify.py`, `test_maint.py`, `test_maint_rollback.py`, `test_maint_role.py`, and `tests/container/maint.sh`
+(real apply per host, run by `run.sh`).
 
 Reserved ports: `9100-9199` belong to homelab (9100 is its status listener, serving its own `/status.json` and
 `/targets.json`, never snaphouse's). Ports 53 (DNS) and 2222 (Forgejo SSH on the LAN) are also reserved for

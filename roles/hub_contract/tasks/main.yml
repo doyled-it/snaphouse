@@ -26,6 +26,21 @@
     group: root
     mode: "0755"
 
+# Contract v2: the maintenance window's hook directories. The homelab repo drops executables into
+# them (pre-reboot.d: exit 75 means "busy, defer the reboot"; post-boot.d: a failure alerts and
+# never rolls back). Snaphouse only creates and runs them; it never installs a file in them.
+- name: Ensure the maintenance hook dirs exist (homelab owns the files in them)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/snaphouse/maint.d
+    - /etc/snaphouse/maint.d/pre-reboot.d
+    - /etc/snaphouse/maint.d/post-boot.d
+
 # Debian includes conf.d at http level, so the drop-ins may be whole server blocks.
 - name: Include the homelab drop-ins at http level
   ansible.builtin.copy:

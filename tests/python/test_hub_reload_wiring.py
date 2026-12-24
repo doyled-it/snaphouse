@@ -1,8 +1,8 @@
 """Wiring of the hub's nginx reloads and the self-update lock wrapper (hub contract v1).
 
 On the hub every nginx reload goes through house-nginx-reload and exit 3 counts as success;
-the Pis keep the plain service reload. The hub's self-update unit runs under the shared apply
-lock. Both are gated on `snaphouse_hub_contract`, true only where the host lists hub_contract.
+the Pis keep the plain service reload. Every host's self-update unit runs under the shared apply
+lock (the Pis since the maintenance window). Both are gated on `snaphouse_hub_contract`, true only where the host lists hub_contract.
 """
 
 from __future__ import annotations
@@ -82,11 +82,14 @@ def test_hub_unit_runs_the_updater_under_the_shared_lock():
     assert "TimeoutStartSec=40min" in text.splitlines()
 
 
-def test_pi_unit_is_unchanged():
+def test_pi_unit_also_runs_under_the_apply_lock_for_the_maintenance_window():
+    """The weekly window takes the same lock on every host, so the Pi tick is wrapped too."""
     text = render_unit(False)
-    assert "ExecStart=/opt/snaphouse/bin/snaphouse update" in text.splitlines()
-    for needle in ("flock", "SuccessExitStatus", "TimeoutStartSec", "HOUSE_APPLY_LOCK_HELD"):
-        assert needle not in text
+    assert (
+        "ExecStart=/usr/bin/flock --timeout 1200 --conflict-exit-code 75 /run/lock/house-apply.lock "
+        "/usr/bin/env HOUSE_APPLY_LOCK_HELD=1 /opt/snaphouse/bin/snaphouse update"
+    ) in text.splitlines()
+    assert "SuccessExitStatus=75" in text.splitlines()
 
 
 def test_no_script_reload_handler_sets_environment():

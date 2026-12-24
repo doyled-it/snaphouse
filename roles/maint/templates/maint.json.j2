@@ -1,0 +1,7 @@
+{{ {
+  "hold_docker": maint_hold_docker and ('hub_contract' in snaphouse_hosts[snaphouse_host].roles),
+  "hard_stop": maint_hard_stop,
+  "defer_until": maint_reboot_defer_until,
+  "lock_wait_s": maint_lock_wait_s,
+  "is_hub": 'hub_contract' in snaphouse_hosts[snaphouse_host].roles
+} | tojson(indent=2) }}

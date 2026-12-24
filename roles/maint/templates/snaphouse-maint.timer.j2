@@ -1,0 +1,11 @@
+[Unit]
+Description=snaphouse weekly maintenance window ({{ maint_weekday }} {{ maint_slots[snaphouse_host] }})
+
+[Timer]
+# One night a week, staggered per host in vars/all.yml (maint_slots). Not Persistent: a window
+# that was missed (host off) must not start in the middle of the day.
+OnCalendar={{ maint_weekday }} *-*-* {{ maint_slots[snaphouse_host] }}:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -7,6 +7,7 @@
 # scaffold the roles are empty, so every host must apply cleanly and fast. As
 # roles grow, this is the CI gate that proves the container-testable parts work.
 #
+# Every host also gets tests/container/maint.sh (the weekly window, shipped disabled).
 # The host with hub_contract also gets tests/container/hub_contract.sh (house-nginx-reload).
 # The host with the hub_access role also gets tests/container/one_address.sh: real nginx
 # against the rendered config, for the Cloudflare Access "member" origin rule.
@@ -84,6 +85,13 @@ for host in ${hosts}; do
         echo "!!! apply failed for ${host}" >&2
         rc=1
         continue
+    fi
+    # Every host carries the weekly maintenance window, shipped disabled; probe what a real apply
+    # installs for this host (units, settings, apt config, the on-device check).
+    echo "==> Maintenance window probe for ${host}"
+    if ! bash /repo/tests/container/maint.sh "${host}"; then
+        echo "!!! maintenance window probe failed for ${host}" >&2
+        rc=1
     fi
     # The host that carries the Access verifier role also has the origin rule in nginx.
     # Exercise it with the real nginx the apply just installed (one_address.sh).

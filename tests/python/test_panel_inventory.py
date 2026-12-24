@@ -54,7 +54,7 @@ def _build_map_task() -> dict:
 
 def test_panel_is_a_host_with_the_panel_role_and_no_audio():
     panel = HOSTS["panel"]
-    assert panel["roles"] == ["common", "web", "selfupdate", "panel"]
+    assert panel["roles"] == ["common", "web", "selfupdate", "maint", "panel"]
     assert "snapclient" not in panel["roles"]
     # It carries a host id (every host does) but none of the audio room fields.
     assert panel["host_id"] == "panel"

@@ -28,6 +28,28 @@ reboot_times:
   nightstand: "04:15"
   panel: "04:45"
 
+# Weekly maintenance window (roles/maint, lib/snaphouse/maint.py). One night a week each Debian
+# host upgrades every apt origin, reboots at most once and reports to ntfy. The slots stagger the
+# hosts (Pis first, the hub last so its audio is down briefly) and all start before that host's
+# daily reboot time above, so the daily job never reboots a host in the middle of its window.
+# Shipped disabled: the units and config are installed and the timer is stopped until a second
+# PR sets maint_enabled to true after the owner's dry run (`snaphouse maint run --dry-run`).
+maint_enabled: false
+maint_weekday: Tue
+maint_slots:
+  office: "02:00"
+  nightstand: "02:20"
+  panel: "02:40"
+  house: "03:00"
+# A window that has not finished its upgrade by the hard stop skips its reboot and alerts.
+maint_hard_stop: "05:00"
+# A pre-reboot hook (contract v2) that keeps answering "busy" (exit 75) past this time skips the reboot.
+maint_reboot_defer_until: "04:30"
+# How long the window waits for the shared apply lock (a self-update tick holds it briefly).
+maint_lock_wait_s: 1800
+# The Docker engine stack (docker.io, containerd, runc, the compose and buildx plugins) is held on the
+# hub for the length of a window and released after; it moves only by a deliberate change.
+maint_hold_docker: true
 # Snapcast meta stream: AirPlay is listed before Bluetooth, so AirPlay wins a tie
 # when both senders are active. Both the AirPlay and Bluetooth sinks advertise as
 # "House".
@@ -223,4 +245,4 @@ wifi_watchdog:
   reboot_min_interval_s: 3600
 
 # Hub contract version the hub_contract role writes to /etc/snaphouse/contract.
-house_contract_version: 1
+house_contract_version: 2
