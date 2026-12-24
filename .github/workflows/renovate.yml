@@ -1,0 +1,41 @@
+name: Renovate
+
+# Opens dependency bump PRs (config in renovate.json). Inert until the owner adds
+# the repo secret RENOVATE_TOKEN: without it the job logs a message and exits 0.
+on:
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    # Renovate acts with the personal access token, not GITHUB_TOKEN, so the PRs it
+    # opens trigger CI. The job itself needs no token permissions.
+    permissions: {}
+    steps:
+      - name: Check for the token
+        id: guard
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          if [ -z "$RENOVATE_TOKEN" ]; then
+            echo "RENOVATE_TOKEN is not set. Skipping: nothing to do until the owner adds it."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run Renovate
+        if: steps.guard.outputs.enabled == 'true'
+        uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          LOG_LEVEL: info
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}

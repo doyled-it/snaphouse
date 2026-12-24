@@ -1674,6 +1674,27 @@ A new nginx reload handler needs the same two-handler shape; `tests/python/test_
 **Reserved ports.** `9100-9199` belongs to homelab (9100 is its status listener). Ports 53 and 2222 are also reserved
 for homelab. Snaphouse never takes a port in that block or those two; pick the next free one below it.
 
+## Renovate
+
+`renovate.json` and `.github/workflows/renovate.yml` open dependency bump PRs once a week (the workflow runs Monday
+12:00 UTC and on `gh workflow run renovate.yml`; the config's own window is before 06:00 Monday Pacific). It covers the
+GitHub Actions in `.github/workflows`, the `pyproject.toml` ranges, `uv.lock` (lockFileMaintenance) and the AirPlay image
+in `vars/all.yml` through a regex manager that moves `shairport_image_tag` and `shairport_image_digest` together. The three
+variable lines must stay adjacent and in that order, or the pattern stops matching (`tests/python/test_renovate.py`).
+
+- **Merge policy.** Patch updates automerge as a PR only after CI passes (`platformAutomerge` off, 3 day minimum release age).
+  Minor, major and lock file maintenance PRs carry `needs-owner` and never automerge. Vulnerability alert PRs carry `security`,
+  skip the release age and never automerge. At most 2 PRs an hour and 5 open. Renovate creates its labels itself.
+- **Never proposed.** Docker engine packages (held by the weekly window), cloudflared, and the checksum coupled pins (uv,
+  snapcast, ente CLI, trivy), which stay manual. The nightstand git sha in `pyproject.toml` belongs to the render pin flow
+  (`render-pin.yml`), so Renovate ignores it.
+- **Inert until the token exists.** The owner types the secret in person: `gh secret set RENOVATE_TOKEN` with a fine-grained
+  personal access token for this repository (contents, pull requests, issues and workflows read and write, metadata read).
+  Without it the job logs "RENOVATE_TOKEN is not set" and exits 0. Agents never create, read or print the token.
+- **Security PRs are not pushed to ntfy from Actions** (the ntfy token is not stored in GitHub). The Mac weekly summary
+  surfaces PRs labelled `security`.
+- The Renovate action is pinned to a full commit sha with its release tag in a comment; bump both together.
+
 ## Tooling
 
 - Python: `uv run pytest tests/python`. Dev deps (pytest, pyyaml) are in
