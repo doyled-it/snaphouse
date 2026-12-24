@@ -4,9 +4,9 @@
 # This is the one source of truth for how a Snapcast package lands: hub_input
 # includes it for snapserver, snapclient includes it for snapclient. The version
 # lives in vars/all.yml (snapcast_version); the codename is read per machine from
-# ansible_distribution_release, since the house is not on one codename (the hub
-# runs bookworm, the Pis run trixie, and a bookworm .deb will not satisfy its
-# shared-library dependencies on trixie). The caller passes the package name and
+# ansible_distribution_release, since the house can span two codenames (the hub
+# is moving from bookworm to trixie, the Pis run trixie, and a bookworm .deb
+# will not satisfy its shared-library dependencies on trixie). The caller passes the package name and
 # its codename->arch->sha256 map:
 #
 #   - name: Install the pinned snapclient release
@@ -29,8 +29,9 @@
 - name: Read this machine's Debian codename for {{ snapcast_pkg_name }}
   ansible.builtin.set_fact:
     snapcast_pkg_distro: "{{ ansible_distribution_release }}"
-  # The codename is per machine, not pinned house-wide: the hub is bookworm and
-  # the Pis are trixie, and their .deb builds differ (libflac12 vs libflac14).
+  # The codename is per machine, not pinned house-wide: bookworm and trixie are
+  # both supported while the hub migrates, and their .deb builds differ
+  # (libflac12 vs libflac14).
 
 - name: Require a pinned checksum for this codename and arch of {{ snapcast_pkg_name }}
   ansible.builtin.assert:
@@ -55,10 +56,24 @@
   changed_when: false
   failed_when: false
 
+- name: Check which codename build of {{ snapcast_pkg_name }} is installed
+  # The bookworm and trixie .debs of one release carry the same Version, so the
+  # version alone cannot tell them apart. Their Depends line can: the bookworm
+  # build needs libflac12, the trixie build libflac14 (snapcast_deb_flac).
+  ansible.builtin.command: dpkg-query -W -f='${Depends}' {{ snapcast_pkg_name }}
+  register: snapcast_pkg_depends
+  changed_when: false
+  failed_when: false
+
 - name: Install the pinned release of {{ snapcast_pkg_name }}
   # The .deb Version is "<snapcast_version>-1"; compare exactly so a different
   # installed build is replaced. The string is empty when the package is absent.
-  when: snapcast_pkg_installed.stdout != snapcast_version ~ '-1'
+  # A matching version with the other codename's libflac (a build left over from
+  # before an OS upgrade) is replaced too. A correct build changes nothing, so
+  # no restart on a host that is already right.
+  when: >-
+    snapcast_pkg_installed.stdout != snapcast_version ~ '-1'
+    or snapcast_deb_flac[snapcast_pkg_distro] not in snapcast_pkg_depends.stdout
   block:
     - name: Create a private download directory for {{ snapcast_pkg_name }}
       ansible.builtin.tempfile:

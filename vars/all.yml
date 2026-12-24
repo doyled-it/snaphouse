@@ -161,12 +161,20 @@ snapcast_version: "0.35.0"
 
 # The release .deb for each machine is chosen by that machine's own Debian
 # codename at apply time (ansible_distribution_release), not a single value for
-# the whole house: the hub runs Debian bookworm (amd64) and the Raspberry Pis run
-# Debian trixie (arm64), and a bookworm .deb does not satisfy its shared-library
+# the whole house: the hub is on Debian bookworm (amd64) and moving to trixie, the
+# Raspberry Pis run Debian trixie (arm64), and a bookworm .deb does not satisfy its shared-library
 # dependencies on trixie (libflac12 vs libflac14). The snapcast_pkg role fails
 # with a clear message if a machine's (codename, arch) has no pinned checksum in
 # the maps below. The .deb filename is
 # snap{server,client}_<version>-1_<arch>_<codename>.deb.
+#
+# The two builds of one release share a Version, so after an OS upgrade the role
+# tells them apart by the libflac package in the installed Depends line and
+# replaces the wrong build. Checked against the v0.35.0 assets; confirm the
+# package names again when bumping snapcast_version.
+snapcast_deb_flac:
+  bookworm: libflac12
+  trixie: libflac14
 
 # SHA-256 of each snapserver/snapclient release .deb, keyed by Debian codename
 # then by .deb architecture, pinned in the repo rather than fetched from the
@@ -175,9 +183,8 @@ snapcast_version: "0.35.0"
 # pipewire/pulse) assets of the v0.35.0 release
 # (https://github.com/badaix/snapcast/releases/tag/v0.35.0), each verified with
 # `sha256sum` on the downloaded asset. The pinned (codename, arch) pairs are the
-# ones the fleet uses: bookworm/amd64 (the hub) and trixie/arm64 (the Raspberry
-# Pis), plus trixie/amd64 (the hub should it ever move to trixie) and
-# bookworm/arm64 so the container apply check stays green whether its runner is
+# ones the fleet uses: bookworm/amd64 and trixie/amd64 (the hub, before and after
+# its move to trixie) and trixie/arm64 (the Raspberry Pis), plus bookworm/arm64 so the container apply check stays green whether its runner is
 # amd64 or arm64 (an arm64 host pulls the arm64 base image). Add a pair here (in
 # both maps) before a machine on a new codename or arch can apply, and update
 # every value when bumping snapcast_version. tests/python/test_snapcast_pkg.py
