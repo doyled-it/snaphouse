@@ -38,11 +38,13 @@
     that:
       - snapcast_pkg_sha256[snapcast_pkg_distro] is defined
       - snapcast_pkg_sha256[snapcast_pkg_distro][snapcast_pkg_deb_arch] is defined
+      - snapcast_deb_flac[snapcast_pkg_distro] is defined
     fail_msg: >-
       No pinned {{ snapcast_pkg_name }} checksum for codename
       '{{ snapcast_pkg_distro }}' arch '{{ snapcast_pkg_deb_arch }}'. Add the
       v{{ snapcast_version }} release asset's sha256 to vars/all.yml under the
-      matching map before this machine can apply.
+      matching map, and the libflac package to snapcast_deb_flac, before this
+      machine can apply.
     quiet: true
 
 - name: Name the .deb release asset for {{ snapcast_pkg_name }}
