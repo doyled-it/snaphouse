@@ -2,7 +2,7 @@
 
 While a phone is connected to the hub's receive adapter it samples the link every
 5 s with `btmgmt conn-info` and logs one journal line per sample, then one summary
-line when the phone goes away. Output formats are those of BlueZ 5.66 (Debian 12).
+line when the phone goes away. Output formats are those of BlueZ 5.66 (Debian 12; Debian 13's 5.82 is expected to match).
 Everything runs against fake command runners and a hand-stepped clock. All
 addresses here are made up (the 00:11:22 and 66:77:88 ranges).
 """

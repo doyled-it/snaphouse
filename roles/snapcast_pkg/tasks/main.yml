@@ -56,7 +56,7 @@
   changed_when: false
   failed_when: false
 
-- name: Check which codename build of {{ snapcast_pkg_name }} is installed
+- name: Check the installed codename build of {{ snapcast_pkg_name }}
   # The bookworm and trixie .debs of one release carry the same Version, so the
   # version alone cannot tell them apart. Their Depends line can: the bookworm
   # build needs libflac12, the trixie build libflac14 (snapcast_deb_flac).

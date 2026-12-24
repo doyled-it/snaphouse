@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Container apply check.
 #
-# Runs site.yml once per host from vars/hosts.yml inside a debian:bookworm
-# container, the way a real machine applies it (connection: local), with a
+# Runs site.yml once per host from vars/hosts.yml inside a Debian
+# container (bookworm by default, or SNAPHOUSE_TEST_IMAGE such as debian:trixie), the way a real machine applies it (connection: local), with a
 # placeholder local.yml and the hardware and service tasks skipped. In this
 # scaffold the roles are empty, so every host must apply cleanly and fast. As
 # roles grow, this is the CI gate that proves the container-testable parts work.
