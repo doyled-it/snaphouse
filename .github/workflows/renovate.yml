@@ -16,6 +16,7 @@ concurrency:
 jobs:
   renovate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Renovate acts with the personal access token, not GITHUB_TOKEN, so the PRs it
     # opens trigger CI. The job itself needs no token permissions.
     permissions: {}

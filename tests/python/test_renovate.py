@@ -51,7 +51,7 @@ def test_merge_policy():
     (patch,) = _rules(matchUpdateTypes=["patch"])
     assert patch["automerge"] is True
     owner = [r for r in CONFIG["packageRules"] if r.get("labels") == ["needs-owner"]]
-    assert any(r["matchUpdateTypes"] == ["minor", "major"] for r in owner)
+    assert any(r.get("matchUpdateTypes") == ["minor", "major", "digest"] for r in owner)
     for rule in owner:
         assert rule.get("automerge") is False
 
@@ -151,3 +151,25 @@ def test_skips_cleanly_when_the_secret_is_empty():
 def test_no_em_dashes():
     for text in (json.dumps(CONFIG, ensure_ascii=False), WORKFLOW_TEXT):
         assert "\u2014" not in text
+
+
+def test_the_bots_own_action_never_automerges():
+    """The renovate action runs with the owner's token, so a person merges bumps to it."""
+    rules = [r for r in CONFIG["packageRules"] if "renovatebot/github-action" in r.get("matchPackageNames", [])]
+    assert rules and rules[-1]["automerge"] is False and rules[-1]["labels"] == ["needs-owner"]
+    assert CONFIG["packageRules"].index(rules[-1]) > max(
+        i for i, r in enumerate(CONFIG["packageRules"]) if r.get("matchUpdateTypes") == ["patch"]
+    )
+
+
+def test_osv_alerts_need_no_extra_token_scope():
+    assert CONFIG["osvVulnerabilityAlerts"] is True
+
+
+def test_digest_only_updates_wait_for_the_owner():
+    (rule,) = [r for r in CONFIG["packageRules"] if "minor" in r.get("matchUpdateTypes", [])]
+    assert "digest" in rule["matchUpdateTypes"] and rule["automerge"] is False
+
+
+def test_the_job_has_a_timeout():
+    assert WORKFLOW["jobs"]["renovate"]["timeout-minutes"] == 30
