@@ -1,0 +1,540 @@
+"""snaphouse maint: the weekly update window, and the check after its reboot.
+
+One night a week each Debian host runs `snaphouse maint run` from its own systemd
+timer. It upgrades every apt origin (Debian, Debian-Security, Raspberry Pi
+Foundation, Docker CE), reboots once when the upgrade asks for it, and reports to
+ntfy. After the reboot `snaphouse maint verify-after-boot` checks the machine and
+rolls the upgrade back when the machine is unhealthy (see the second half of this
+module). The design is in the maintenance-windows design note; the contract the
+homelab repo plugs into (`/etc/snaphouse/maint.d`) is in docs/cross-repo-features.md.
+
+Every effect goes through an injected object so the tests drive the whole window
+with fakes: `apt` runs a command and returns a `Proc`, `clock` gives the time and
+sleeps, `hooks` runs the contract directories, `notify` sends a message. Nothing
+here can fail because ntfy is down: notify errors are swallowed.
+
+State lives in /var/lib/snaphouse/maint: `pre-<date>.txt` (installed versions
+before the upgrade, the last eight kept), `pending.json` (a window that rebooted
+and still has to be verified), `last.json` (the last finished window).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, time as dtime, timedelta
+from pathlib import Path
+from typing import Callable, Iterator
+
+DEFAULT_STATE_DIR = Path("/var/lib/snaphouse/maint")
+SNAPSHOT_KEEP = 8
+HOOK_DEFER = 75
+DEFER_STEP_S = 600
+APT_LOCK_TRIES = 5
+APT_LOCK_WAIT_S = 60
+LOCK_POLL_S = 0.1
+
+DOCKER_PACKAGES = (
+    "docker-ce",
+    "docker-ce-cli",
+    "containerd.io",
+    "docker-buildx-plugin",
+    "docker-compose-plugin",
+)
+
+_LOCK_MARKERS = ("Could not get lock", "Unable to acquire the dpkg", "is another process using it")
+
+
+@dataclass
+class Proc:
+    rc: int
+    out: str = ""
+
+
+@dataclass(frozen=True)
+class Paths:
+    state_dir: Path = DEFAULT_STATE_DIR
+    lock: Path = Path("/run/lock/house-apply.lock")
+    reboot_required: Path = Path("/run/reboot-required")
+    apt_archives: Path = Path("/var/cache/apt/archives")
+    config: Path = Path("/etc/snaphouse/maint.json")
+    pre_reboot_dir: Path = Path("/etc/snaphouse/maint.d/pre-reboot.d")
+    post_boot_dir: Path = Path("/etc/snaphouse/maint.d/post-boot.d")
+
+    @property
+    def pending(self) -> Path:
+        return self.state_dir / "pending.json"
+
+    @property
+    def last(self) -> Path:
+        return self.state_dir / "last.json"
+
+    @property
+    def rollback_stamp(self) -> Path:
+        return self.state_dir / "rollback-done"
+
+
+@dataclass(frozen=True)
+class Config:
+    """Window settings, written by the maint role to /etc/snaphouse/maint.json."""
+
+    hold_docker: bool = False
+    hard_stop: str = "05:00"
+    defer_until: str = "04:30"
+    lock_wait_s: float = 1800
+    settle_s: float = 120
+    is_hub: bool = False
+
+
+@dataclass
+class Result:
+    ok: bool = True
+    upgraded: int = 0
+    rebooted: bool = False
+    rolled_back: bool = False
+    error: str = ""
+    changed: list = field(default_factory=list)
+
+
+def load_config(path: Path) -> Config:
+    """The window config, or the defaults when the file is missing or malformed."""
+    try:
+        data = json.loads(Path(path).read_text())
+        if not isinstance(data, dict):
+            return Config()
+    except (OSError, ValueError):
+        return Config()
+    base = Config()
+    try:
+        return Config(
+            hold_docker=bool(data.get("hold_docker", base.hold_docker)),
+            hard_stop=str(data.get("hard_stop", base.hard_stop)),
+            defer_until=str(data.get("defer_until", base.defer_until)),
+            lock_wait_s=float(data.get("lock_wait_s", base.lock_wait_s)),
+            settle_s=float(data.get("settle_s", base.settle_s)),
+            is_hub=bool(data.get("is_hub", base.is_hub)),
+        )
+    except (TypeError, ValueError):
+        return Config()
+
+
+# Real effects ---------------------------------------------------------------------
+
+
+class SystemClock:
+    def now(self) -> datetime:
+        return datetime.now().astimezone()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+def run_command(argv, *, timeout=None, env=None) -> Proc:
+    """Run a command for real. Output is merged and returned; it never raises."""
+    full_env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C")
+    if env:
+        full_env.update(env)
+    try:
+        done = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=full_env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Proc(127, f"{type(exc).__name__}: {exc}")
+    return Proc(done.returncode, (done.stdout or "") + (done.stderr or ""))
+
+
+class DirHooks:
+    """The contract hook directories: every executable file, in sorted order."""
+
+    def __init__(self, paths: Paths, run=run_command, timeout: float = 120):
+        self.paths = paths
+        self.run = run
+        self.timeout = timeout
+
+    def _run_dir(self, directory: Path) -> list[tuple[str, int]]:
+        try:
+            entries = sorted(p for p in directory.iterdir() if p.is_file() and os.access(p, os.X_OK))
+        except OSError:
+            return []
+        return [(p.name, self.run([str(p)], timeout=self.timeout).rc) for p in entries]
+
+    def pre_reboot(self) -> list[tuple[str, int]]:
+        return self._run_dir(self.paths.pre_reboot_dir)
+
+    def post_boot(self) -> list[tuple[str, int]]:
+        return self._run_dir(self.paths.post_boot_dir)
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, wait_s: float) -> Iterator[bool]:
+    """Hold an exclusive flock on path for the block, waiting up to wait_s for it.
+
+    Yields False when the lock could not be taken in time. Polls instead of
+    blocking so the timeout is exact and nothing is left waiting if the process
+    is killed.
+    """
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a")
+    except OSError:
+        yield False
+        return
+    deadline = time.monotonic() + wait_s
+    got = False
+    try:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                got = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(LOCK_POLL_S)
+        yield got
+    finally:
+        if got:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+        handle.close()
+
+
+# Helpers --------------------------------------------------------------------------
+
+
+def _safe_notify(notify, title, message, **kw) -> None:
+    try:
+        notify(title, message, **kw)
+    except Exception as exc:  # noqa: BLE001 - a message must never break a window
+        print(f"snaphouse maint: notify failed ({type(exc).__name__})", file=sys.stderr)
+
+
+def _at(now: datetime, hhmm: str) -> datetime:
+    hour, minute = (int(x) for x in hhmm.split(":"))
+    return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def parse_installed(text: str) -> dict[str, tuple[str, str]]:
+    """name -> (version, arch) from `dpkg-query -W -f '${binary:Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\n'`."""
+    found: dict[str, tuple[str, str]] = {}
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 4 and parts[3].strip().startswith("ii"):
+            found[parts[0]] = (parts[1], parts[2])
+    return found
+
+
+_DPKG_FORMAT = r"${binary:Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"
+
+
+def installed_versions(apt) -> dict[str, tuple[str, str]]:
+    return parse_installed(apt(["dpkg-query", "-W", "-f", _DPKG_FORMAT]).out)
+
+
+def changed_packages(before: dict, after: dict) -> list[dict]:
+    """Packages whose version differs or that are new, in name order."""
+    out = []
+    for name in sorted(after):
+        version, arch = after[name]
+        old = before.get(name)
+        if old is None or old[0] != version:
+            out.append({"name": name, "old": old[0] if old else None, "new": version, "arch": arch})
+    return out
+
+
+def write_snapshot(paths: Paths, day: str, installed: dict) -> Path:
+    paths.state_dir.mkdir(parents=True, exist_ok=True)
+    target = paths.state_dir / f"pre-{day}.txt"
+    body = "".join(f"{n}\t{v}\t{a}\n" for n, (v, a) in sorted(installed.items()))
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(body)
+    os.replace(tmp, target)
+    old = sorted(paths.state_dir.glob("pre-*.txt"))
+    for stale in old[: max(0, len(old) - SNAPSHOT_KEEP)]:
+        stale.unlink(missing_ok=True)
+    return target
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def log_record(host: str, now: datetime, result: Result, disk_pct: int) -> dict:
+    return {
+        "v": 1,
+        "host": host,
+        "kind": "maint",
+        "ts": now.isoformat(timespec="seconds"),
+        "ok": result.ok,
+        "upgraded": result.upgraded,
+        "rebooted": result.rebooted,
+        "rolled_back": result.rolled_back,
+        "cve_high": 0,
+        "disk_pct": int(disk_pct),
+    }
+
+
+def send_record(notify, host, now, result, disk_pct, paths: Paths) -> None:
+    record = log_record(host, now, result, disk_pct)
+    _safe_notify(
+        notify,
+        f"{host} maintenance",
+        "",
+        topic="log",
+        priority="min",
+        record=record,
+    )
+    try:
+        write_json(paths.last, record)
+    except OSError:
+        pass
+
+
+def _apt_with_lock_retry(apt, clock, argv: list[str]) -> Proc:
+    """Run an apt command, waiting out a lock the daily job holds (a few tries)."""
+    proc = apt(argv)
+    tries = 1
+    while proc.rc != 0 and any(m in proc.out for m in _LOCK_MARKERS) and tries < APT_LOCK_TRIES:
+        clock.sleep(APT_LOCK_WAIT_S)
+        proc = apt(argv)
+        tries += 1
+    return proc
+
+
+def _hold_docker(apt, installed: dict) -> None:
+    for name in DOCKER_PACKAGES:
+        if name in installed:
+            apt(["apt-mark", "hold", name])
+
+
+UPGRADE_ARGV = [
+    "apt-get",
+    "-y",
+    "-o",
+    "DPkg::Lock::Timeout=600",
+    "-o",
+    "Dpkg::Options::=--force-confold",
+    "-o",
+    "Dpkg::Options::=--force-confdef",
+    "dist-upgrade",
+]
+
+
+def disk_used_pct(path: str = "/") -> int:
+    usage = shutil.disk_usage(path)
+    return int(round(usage.used * 100 / usage.total)) if usage.total else 0
+
+
+# The window -----------------------------------------------------------------------
+
+
+def run_window(
+    *,
+    clock,
+    apt,
+    hooks,
+    notify,
+    paths: Paths,
+    config: Config = Config(),
+    host: str | None = None,
+    disk_pct: Callable[[], int] = disk_used_pct,
+    lock=file_lock,
+    manual: bool = False,
+    dry_run: bool = False,
+) -> Result:
+    """One maintenance window. Never raises; the Result says how it went.
+
+    `manual` lets a person run it outside the night hours (the hard stop and the
+    reboot deferral are then counted from the start time). `dry_run` only asks apt
+    what it would do and sends nothing.
+    """
+    host = host or socket.gethostname()
+    start = clock.now()
+    day = start.date().isoformat()
+
+    if manual or dry_run:
+        hard_stop = start + timedelta(hours=3)
+        defer_until = start + timedelta(hours=2, minutes=30)
+    else:
+        hard_stop = _at(start, config.hard_stop)
+        defer_until = _at(start, config.defer_until)
+
+    result = Result()
+
+    def fail(message: str, *, title: str = "maintenance window failed") -> Result:
+        result.ok = False
+        result.error = message
+        print(f"snaphouse maint: {message}", file=sys.stderr)
+        if not dry_run:
+            _safe_notify(notify, f"{host} {title}", message, priority="high", tags=("warning",))
+        return result
+
+    if start >= hard_stop:
+        return fail("the window start was missed (after the hard stop), nothing was upgraded", title="window missed")
+
+    with lock(paths.lock, 0 if dry_run else config.lock_wait_s) as got:
+        if not got:
+            return fail("could not take the apply lock in time, nothing was upgraded")
+
+        if dry_run:
+            proc = apt(["apt-get", "-s", "-o", "DPkg::Lock::Timeout=600", "dist-upgrade"])
+            print(proc.out)
+            result.ok = proc.rc == 0
+            return result
+
+        # The daily unattended-upgrades job may have scheduled a reboot; the window
+        # owns the reboot decision on its night.
+        apt(["shutdown", "-c"])
+
+        before = installed_versions(apt)
+        write_snapshot(paths, day, before)
+
+        if config.hold_docker:
+            _hold_docker(apt, before)
+
+        update = _apt_with_lock_retry(apt, clock, ["apt-get", "update"])
+        if update.rc != 0:
+            result = fail("apt-get update failed")
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
+
+        upgrade = _apt_with_lock_retry(apt, clock, UPGRADE_ARGV)
+        if upgrade.rc != 0:
+            result = fail("apt-get dist-upgrade failed")
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
+
+        after = installed_versions(apt)
+        result.changed = changed_packages(before, after)
+        result.upgraded = len(result.changed)
+
+        if not paths.reboot_required.exists():
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
+
+        if clock.now() >= hard_stop:
+            _safe_notify(
+                notify,
+                f"{host} reboot skipped",
+                "The upgrade finished after the hard stop, so the reboot was skipped. "
+                "The machine needs a reboot.",
+                priority="high",
+                tags=("warning",),
+            )
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
+
+        # Contract v2: a pre-reboot hook that exits 75 asks the window to wait.
+        while True:
+            codes = hooks.pre_reboot()
+            if not any(code == HOOK_DEFER for _name, code in codes):
+                break
+            now = clock.now()
+            if now >= defer_until:
+                _safe_notify(
+                    notify,
+                    f"{host} reboot deferred",
+                    "A pre-reboot hook stayed busy past the deferral limit, so the reboot was skipped. "
+                    "The machine needs a reboot.",
+                    priority="high",
+                    tags=("warning",),
+                )
+                send_record(notify, host, clock.now(), result, disk_pct(), paths)
+                return result
+            clock.sleep(min(DEFER_STEP_S, (defer_until - now).total_seconds()))
+
+        write_json(
+            paths.pending,
+            {
+                "date": day,
+                "host": host,
+                "upgraded": result.upgraded,
+                "changed": result.changed,
+                "snapshot": f"pre-{day}.txt",
+            },
+        )
+        result.rebooted = True
+        reboot = apt(["systemctl", "reboot"])
+        if reboot.rc != 0:
+            result.rebooted = False
+            paths.pending.unlink(missing_ok=True)
+            _safe_notify(
+                notify,
+                f"{host} reboot failed",
+                "The reboot command failed. The machine needs a reboot.",
+                priority="high",
+                tags=("warning",),
+            )
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+        return result
+
+
+# Command line ---------------------------------------------------------------------
+
+
+def _status(paths: Paths) -> int:
+    for label, path in (("pending", paths.pending), ("last", paths.last)):
+        if path.exists():
+            print(f"{label}: {path.read_text().strip()}")
+        else:
+            print(f"{label}: none")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="snaphouse maint", description="Weekly update window: run, verify-after-boot, status."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run", help="run the update window now")
+    run.add_argument("--manual", action="store_true", help="allow any hour (counts limits from now)")
+    run.add_argument("--dry-run", action="store_true", help="only ask apt what it would upgrade")
+    sub.add_parser("verify-after-boot", help="check the machine after the window's reboot")
+    sub.add_parser("status", help="show the pending and last window records")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+
+    paths = Paths()
+    config = load_config(paths.config)
+    if args.command == "status":
+        return _status(paths)
+
+    from snaphouse import notify as notify_mod
+
+    hooks = DirHooks(paths)
+    if args.command == "run":
+        result = run_window(
+            clock=SystemClock(),
+            apt=run_command,
+            hooks=hooks,
+            notify=notify_mod.send,
+            paths=paths,
+            config=config,
+            manual=args.manual,
+            dry_run=args.dry_run,
+        )
+        return 0 if result.ok else 1
+    return verify_after_boot_main(paths, config, hooks, notify_mod.send)
+
+
+def verify_after_boot_main(paths, config, hooks, notify) -> int:  # replaced in the rollback task
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
