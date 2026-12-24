@@ -1,0 +1,14 @@
+[Unit]
+Description=snaphouse weekly maintenance window (upgrade, reboot once, report)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/snaphouse
+# The window takes the shared apply lock itself (/run/lock/house-apply.lock), so a self-update
+# tick waits or skips cleanly while it runs. It waits up to 30 minutes for that lock, then runs
+# the upgrade and an optional deferral until the reboot limit, so the unit gets a long timeout.
+ExecStart=/opt/snaphouse/bin/snaphouse maint run
+TimeoutStartSec=5h
+Nice=10

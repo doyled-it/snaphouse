@@ -29,7 +29,7 @@ check() { # description, expected, actual
 }
 rc_of() { local rc=0; "$@" >/dev/null 2>&1 || rc=$?; echo "${rc}"; }
 
-check "contract file" "house_contract=1" "$(cat /etc/snaphouse/contract)"
+check "contract file" "house_contract=2" "$(cat /etc/snaphouse/contract)"
 check "include conf" "include /etc/nginx/homelab.d/*.conf;" "$(cat /etc/nginx/conf.d/homelab-include.conf)"
 check "homelab.d is empty after the apply" "0" "$(find "${drop}" -type f | wc -l | tr -d ' ')"
 check "verify check passes" "0" "$(rc_of bash /etc/snaphouse/verify.d/hub_contract.sh)"

@@ -25,6 +25,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -37,18 +38,22 @@ from typing import Callable, Iterator
 
 DEFAULT_STATE_DIR = Path("/var/lib/snaphouse/maint")
 SNAPSHOT_KEEP = 8
+ROLLBACK_KEEP = 2
 HOOK_DEFER = 75
 DEFER_STEP_S = 600
 APT_LOCK_TRIES = 5
 APT_LOCK_WAIT_S = 60
 LOCK_POLL_S = 0.1
 
+# Held on the hub for the length of a window: the Docker engine stack moves only by a deliberate
+# change, never in an unattended window (Debian's docker.io, its runtime, and the compose and
+# buildx plugins from the separate Docker CE source file).
 DOCKER_PACKAGES = (
-    "docker-ce",
-    "docker-ce-cli",
-    "containerd.io",
-    "docker-buildx-plugin",
+    "docker.io",
+    "containerd",
+    "runc",
     "docker-compose-plugin",
+    "docker-buildx-plugin",
 )
 
 _LOCK_MARKERS = ("Could not get lock", "Unable to acquire the dpkg", "is another process using it")
@@ -77,6 +82,16 @@ class Paths:
     @property
     def last(self) -> Path:
         return self.state_dir / "last.json"
+
+    @property
+    def paused(self) -> Path:
+        """While this file exists the window does nothing (the owner's pause switch)."""
+        return self.state_dir / "paused"
+
+    @property
+    def rollback_dir(self) -> Path:
+        """Saved copies of the packages a window replaced, one directory per window date."""
+        return self.state_dir / "rollback"
 
     @property
     def rollback_stamp(self) -> Path:
@@ -317,10 +332,102 @@ def _apt_with_lock_retry(apt, clock, argv: list[str]) -> Proc:
     return proc
 
 
-def _hold_docker(apt, installed: dict) -> None:
-    for name in DOCKER_PACKAGES:
-        if name in installed:
-            apt(["apt-mark", "hold", name])
+class _Holds:
+    """Hold the Docker stack for one window and release exactly what it held.
+
+    A package the owner already holds stays held afterwards. Used as a context
+    manager so an early return or an error never leaves the state changed.
+    """
+
+    def __init__(self, apt):
+        self.apt = apt
+        self.names: list[str] = []
+
+    def hold(self, installed: dict) -> None:
+        already = set(self.apt(["apt-mark", "showhold"]).out.split())
+        for name in DOCKER_PACKAGES:
+            if name in installed and name not in already:
+                if self.apt(["apt-mark", "hold", name]).rc == 0:
+                    self.names.append(name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for name in self.names:
+            self.apt(["apt-mark", "unhold", name])
+        self.names = []
+        return False
+
+
+_INST = re.compile(r"^Inst (\S+) \[([^\]]+)\] \(")
+
+
+def simulate_upgrade(apt, installed: dict) -> tuple[list[dict], list[str]]:
+    """What `apt-get -s dist-upgrade` would do: (packages it replaces, packages it removes).
+
+    Run after `apt-get update`, so it lists what the real upgrade is about to do.
+    New packages are not in the first list. The second list is names after `Remv`.
+    """
+    proc = apt(["apt-get", "-s", "-o", "DPkg::Lock::Timeout=600", "dist-upgrade"])
+    out = []
+    removed = [line.split()[1] for line in proc.out.splitlines() if line.startswith("Remv ") and len(line.split()) > 1]
+    for line in proc.out.splitlines():
+        m = _INST.match(line)
+        if m:
+            name, old = m.group(1), m.group(2)
+            arch = installed.get(name, ("", "all"))[1]
+            out.append({"name": name, "old": old, "arch": arch})
+    return sorted(out, key=lambda p: p["name"]), sorted(removed)
+
+
+def _deb_name(pkg: dict) -> str:
+    # apt stores an epoch colon as %3a in cached file names.
+    return f"{pkg['name'].split(':')[0]}_{pkg['old'].replace(':', '%3a')}_{pkg['arch']}.deb"
+
+
+def _saved_deb(directory: Path, name: str) -> Path | None:
+    """The saved file for a package: `<name>_*.deb`, whichever tool wrote it."""
+    base = name.split(":")[0]
+    for deb in sorted(directory.glob("*.deb")):
+        if deb.name.startswith(base + "_"):
+            return deb
+    return None
+
+
+_REPACK = 'cd "$1" && dpkg-repack "$2"'
+
+
+def save_rollback_copies(paths: Paths, apt, day: str, replaced: list[dict]) -> tuple[list[str], list[str]]:
+    """Keep the .deb of every package the upgrade will replace, under rollback/<day>/.
+
+    Repos drop old versions after `apt-get update`, so the apt cache is not a safe
+    source: copy the cached file when it is still there, else rebuild it from the
+    installed files with dpkg-repack. Returns (saved, failed) names. The last
+    `ROLLBACK_KEEP` windows stay on disk.
+    """
+    target = paths.rollback_dir / day
+    target.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    failed: list[str] = []
+    for pkg in replaced:
+        cached = paths.apt_archives / _deb_name(pkg)
+        if cached.is_file():
+            try:
+                shutil.copy2(cached, target / cached.name)
+                saved.append(pkg["name"])
+                continue
+            except OSError:
+                pass
+        apt(["sh", "-c", _REPACK, "sh", str(target), pkg["name"]])
+        if _saved_deb(target, pkg["name"]):
+            saved.append(pkg["name"])
+        else:
+            failed.append(pkg["name"])
+    windows = sorted(p for p in paths.rollback_dir.iterdir() if p.is_dir())
+    for stale in windows[: max(0, len(windows) - ROLLBACK_KEEP)]:
+        shutil.rmtree(stale, ignore_errors=True)
+    return saved, failed
 
 
 UPGRADE_ARGV = [
@@ -376,6 +483,9 @@ def run_window(
         defer_until = _at(start, config.defer_until)
 
     result = Result()
+    if paths.paused.exists():
+        print("snaphouse maint: paused (the paused file exists), nothing was done", file=sys.stderr)
+        return result
 
     def fail(message: str, *, title: str = "maintenance window failed") -> Result:
         result.ok = False
@@ -388,7 +498,8 @@ def run_window(
     if start >= hard_stop:
         return fail("the window start was missed (after the hard stop), nothing was upgraded", title="window missed")
 
-    with lock(paths.lock, 0 if dry_run else config.lock_wait_s) as got:
+    holds = _Holds(apt)
+    with lock(paths.lock, 0 if dry_run else config.lock_wait_s) as got, holds:
         if not got:
             return fail("could not take the apply lock in time, nothing was upgraded")
 
@@ -409,13 +520,33 @@ def run_window(
         write_snapshot(paths, day, before)
 
         if config.hold_docker:
-            _hold_docker(apt, before)
+            holds.hold(before)
 
         update = _apt_with_lock_retry(apt, clock, ["apt-get", "update"])
         if update.rc != 0:
             result = fail("apt-get update failed")
             send_record(notify, host, clock.now(), result, disk_pct(), paths)
             return result
+
+        # Save the .deb of everything the upgrade will replace, so a rollback does not depend on
+        # a repo still serving the old version. A failure here never stops the window; the
+        # rollback just names what it could not restore.
+        replaced, removed = simulate_upgrade(apt, before)
+        if removed:
+            # Within a release an upgrade only replaces and adds. A removal means something
+            # beyond that (a release change, a conflict): stop before touching anything.
+            result = fail(
+                f"the upgrade would remove packages ({', '.join(removed[:8])}), so nothing was upgraded",
+                title="window stopped",
+            )
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+            return result
+        try:
+            _saved, unsaved = save_rollback_copies(paths, apt, day, replaced)
+        except OSError:
+            unsaved = ["(could not write the rollback copies)"]
+        if unsaved:
+            print(f"snaphouse maint: no rollback copy for {', '.join(unsaved)}", file=sys.stderr)
 
         upgrade = _apt_with_lock_retry(apt, clock, UPGRADE_ARGV)
         if upgrade.rc != 0:
@@ -491,46 +622,35 @@ def run_window(
 # Verify after boot and rollback -----------------------------------------------------
 
 
-def _deb_name(pkg: dict) -> str:
-    # apt stores an epoch colon as %3a in cached file names.
-    return f"{pkg['name'].split(':')[0]}_{pkg['old'].replace(':', '%3a')}_{pkg['arch']}.deb"
-
-
-def rollback(paths: Paths, changed: list[dict], apt) -> tuple[bool, list[str], list[str]]:
-    """Reinstall the versions the window replaced, from the apt .deb cache.
+def rollback(paths: Paths, changed: list[dict], apt, day: str) -> tuple[bool, list[str], list[str]]:
+    """Reinstall the versions the window replaced, from its saved copies, with dpkg -i.
 
     Returns (installed_something, rolled_back_names, missing_names). Only packages
     that existed before the window are touched (a package the window installed is
-    left alone). Packages whose old .deb is no longer in the cache are reported in
-    `missing`; the rest are still reinstalled. Nothing is rebooted here.
+    left alone). Packages with no saved copy are reported in `missing`; the rest are
+    still reinstalled. Nothing is rebooted here. `apt-get -s install` must show no
+    conflict before dpkg runs.
     """
+    directory = paths.rollback_dir / (day or "none")
     found: list[Path] = []
     names: list[str] = []
     missing: list[str] = []
     for pkg in changed:
         if not pkg.get("old"):
             continue
-        deb = paths.apt_archives / _deb_name(pkg)
-        if deb.is_file():
+        deb = _saved_deb(directory, pkg["name"]) if directory.is_dir() else None
+        if deb:
             found.append(deb)
             names.append(pkg["name"])
         else:
             missing.append(pkg["name"])
     if not found:
         return False, [], missing
-    proc = apt(
-        [
-            "apt-get",
-            "install",
-            "-y",
-            "--allow-downgrades",
-            "-o",
-            "DPkg::Lock::Timeout=600",
-            "-o",
-            "Dpkg::Options::=--force-confold",
-            *[str(d) for d in found],
-        ]
-    )
+    files = [str(d) for d in found]
+    check = apt(["apt-get", "-s", "install", "-y", "--allow-downgrades", *files])
+    if check.rc != 0:
+        return False, [], [*missing, *names]
+    proc = apt(["dpkg", "-i", "--force-confold", *files])
     if proc.rc != 0:
         return False, [], [*missing, *names]
     return True, names, missing
@@ -634,8 +754,8 @@ def verify_after_boot(
         send_record(notify, host, clock.now(), result, disk_pct(), paths)
         return result
 
-    did, rolled, missing = rollback(paths, result.changed, apt)
-    missing_text = f" Not in the package cache, so not rolled back: {', '.join(missing)}." if missing else ""
+    did, rolled, missing = rollback(paths, result.changed, apt, pending.get("date", ""))
+    missing_text = f" No saved copy, so not rolled back: {', '.join(missing)}." if missing else ""
     if not did:
         paths.pending.unlink(missing_ok=True)
         _safe_notify(

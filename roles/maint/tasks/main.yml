@@ -1,0 +1,118 @@
+---
+# The weekly maintenance window: `snaphouse maint run` from a systemd timer, and
+# `snaphouse maint verify-after-boot` after its reboot. The logic lives in
+# lib/snaphouse/maint.py; this role installs what runs it. It ships disabled
+# (maint_enabled false in vars/all.yml): the units and config are installed, and the timer is
+# stopped and disabled until a later PR flips the flag after the owner's dry run.
+
+# dpkg-repack rebuilds the .deb of an installed package whose file is no longer cached, so the
+# window can save a rollback copy of everything it is about to replace.
+- name: Install the packages the window needs
+  ansible.builtin.apt:
+    name:
+      - dpkg-repack
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the verify.d dir exists for on-device check scripts
+  ansible.builtin.file:
+    path: /etc/snaphouse/verify.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Window state: version snapshots, the pending-verify marker, the rollback stamp and the
+# rollback/<date>/ copies of the packages a window replaced (the last two windows).
+- name: Ensure the maintenance state dir exists (root only)
+  ansible.builtin.file:
+    path: /var/lib/snaphouse/maint
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Keep downloaded .deb files and never let the periodic autoclean throw them away (the window
+# copies from this cache when it can; the rollback itself uses its own saved copies).
+# Daily unattended-upgrades is unchanged (Debian-Security only).
+- name: Keep downloaded packages for the window's rollback
+  ansible.builtin.template:
+    src: 53snaphouse-maint.j2
+    dest: /etc/apt/apt.conf.d/53snaphouse-maint
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the window settings
+  ansible.builtin.template:
+    src: maint.json.j2
+    dest: /etc/snaphouse/maint.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the maintenance verify check
+  ansible.builtin.copy:
+    src: verify.d/maint.sh
+    dest: /etc/snaphouse/verify.d/maint.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure the systemd unit directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the maintenance window service unit
+  ansible.builtin.template:
+    src: snaphouse-maint.service.j2
+    dest: /etc/systemd/system/snaphouse-maint.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+- name: Install the maintenance window timer unit
+  ansible.builtin.template:
+    src: snaphouse-maint.timer.j2
+    dest: /etc/systemd/system/snaphouse-maint.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+- name: Install the post-boot verify service unit
+  ansible.builtin.template:
+    src: snaphouse-maint-boot.service.j2
+    dest: /etc/systemd/system/snaphouse-maint-verify.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the maintenance window
+
+# The units must be known before they are enabled on a first install.
+- name: Reload systemd now if the units changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the window timer only when maint_enabled is true
+  ansible.builtin.systemd_service:
+    name: snaphouse-maint.timer
+    enabled: "{{ maint_enabled | bool }}"
+    state: "{{ 'started' if maint_enabled | bool else 'stopped' }}"
+  when: common_systemd_init
+  tags:
+    - service
+
+# A oneshot that runs at every boot while enabled; enabling it is all there is to do.
+- name: Enable the post-boot verify service only when maint_enabled is true
+  ansible.builtin.systemd_service:
+    name: snaphouse-maint-verify.service
+    enabled: "{{ maint_enabled | bool }}"
+  when: common_systemd_init
+  tags:
+    - service

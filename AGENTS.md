@@ -1659,15 +1659,50 @@ Apple Music from the house page (design: `docs/superpowers/specs/2026-12-04-appl
 - **Page rules** live in `music-model.js` (pure); `music-card.js` only draws. The page asks first when a phone is playing
   and turns on the living room when every room is off; the hub decides neither.
 
+## Weekly maintenance window
+
+Every Debian host applies the `maint` role (after `selfupdate`; on the hub after `hub_contract`, which makes the hook
+directories). `snaphouse maint run` (`lib/snaphouse/maint.py`, a systemd timer, Tuesday, slots in `maint_slots`: office
+02:00, nightstand 02:20, panel 02:40, house 03:00) upgrades every apt origin once a week. Contract in
+`docs/cross-repo-features.md`, "Maintenance window and hooks". It ships disabled: `maint_enabled: false` installs the units
+and `/etc/snaphouse/maint.json` but leaves the timer stopped. Rules for anyone changing it:
+
+- **The window logic is pure and injected.** `run_window` and `verify_after_boot` take a clock, an apt runner, hooks, a
+  notifier and a `Paths` object, so tests use `tests/python/maint_fakes.py` and temp dirs. Nothing in a test touches apt,
+  systemd or the network. Never run the window, `snaphouse maint run` or the installer on a real machine from an agent
+  session; `--dry-run` is for the owner.
+- **One lock for every apply.** The window takes `/run/lock/house-apply.lock` itself (polling, up to `lock_wait_s`), and every
+  host's self-update unit runs under `flock` on the same file. A window starts before that host's daily unattended-upgrades
+  reboot and cancels it with `shutdown -c` when it reboots itself.
+- **Rollback is one shot, from saved copies.** Repos drop old versions after `apt-get update`, so the apt cache is not a
+  rollback source. Before upgrading, the window runs `apt-get -s dist-upgrade` and saves the `.deb` of every package it
+  would replace under `/var/lib/snaphouse/maint/rollback/<date>/` (copied from `/var/cache/apt/archives` when still there,
+  else rebuilt with `dpkg-repack`, which the `maint` role installs; the last two windows are kept). The pre-window versions
+  are also in `pre-<date>.txt`. `verify-after-boot` checks `apt-get -s install` for conflicts, then reinstalls the saved files
+  with `dpkg -i` once. The `rollback-done` stamp stops a loop, and a package with no saved copy is named in the alert
+  (partial rollback). Post-boot hooks alert and never roll back.
+- **Within a release only.** The window runs plain `apt-get dist-upgrade` over the sources the host already has (there is no
+  origin list to maintain; daily unattended-upgrades keeps its own Security-only pattern). It never edits apt sources or the
+  codename, and it stops with an alert before upgrading when `apt-get -s dist-upgrade` shows any `Remv`. The file
+  `/var/lib/snaphouse/maint/paused` makes the window do nothing. On the hub `docker.io`, `containerd`, `runc`,
+  `docker-compose-plugin` and `docker-buildx-plugin` are held with `apt-mark hold` for the window and released in a
+  `finally` (a package the owner already held stays held).
+- **ntfy never blocks.** `lib/snaphouse/notify.py` never raises, spools up to 50 messages (title, body, priority and topic
+  key only, never the URL or token) and flushes them on the next send. URL, token and topics live only in the untracked
+  `local.yml`. A log record carries counts and a host name, never a package version or a hook name.
+- **The hub always says it rebooted** ("the app needs unlocking"), because a reboot locks an app the owner unlocks by hand.
+- **A new check** installs with the usual static `dest` and the `snaphouse-managed-check` marker (`maint.sh`).
+  `tests/container/maint.sh` probes the real apply for each host.
+
 ## Hub contract v1 (homelab seam)
 
 The `hub_contract` role (hub only, right after `selfupdate`; `site.yml` installs its reload script in a pre_task, because selfupdate flushes web's pending nginx reload mid-play) installs a versioned seam for the separate homelab repo
-(contract in `docs/cross-repo-features.md`, "Hub contract v1"): `/etc/snaphouse/contract` (`house_contract=1`),
+(contract in `docs/cross-repo-features.md`, "Hub contract v1"): `/etc/snaphouse/contract` (`house_contract=2`),
 an empty `/etc/nginx/homelab.d/` that `conf.d/homelab-include.conf` includes at http level, and
 `/usr/local/sbin/house-nginx-reload`, the only way to reload nginx on the hub. Every hub reload handler calls it
 (`snaphouse_hub_contract`, set in `site.yml`, picks the script or the plain service reload, so the Pis are unchanged)
 and treats exit 3 (a broken homelab drop-in was quarantined, nginx reloaded) as success; exit 1 means the break is
-ours and nothing changed. The hub's `snaphouse-update.service` runs under `flock` on `/run/lock/house-apply.lock`
+ours and nothing changed. Every host's `snaphouse-update.service` (the Pis too, since the maintenance window) runs under `flock` on `/run/lock/house-apply.lock`
 (`SuccessExitStatus=75`, `TimeoutStartSec=40min`, `HOUSE_APPLY_LOCK_HELD=1` so the script does not retake the lock).
 A new nginx reload handler needs the same two-handler shape; `tests/python/test_hub_reload_wiring.py` fails without it.
 

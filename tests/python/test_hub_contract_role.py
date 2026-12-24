@@ -50,13 +50,13 @@ def test_only_the_hub_applies_the_role_right_after_the_base_roles():
             assert "hub_contract" not in spec["roles"], name
 
 
-def test_contract_version_is_one_in_vars():
-    assert ALL["house_contract_version"] == 1
+def test_contract_version_is_two_in_vars():
+    assert ALL["house_contract_version"] == 2
 
 
-def test_contract_file_says_house_contract_1():
+def test_contract_file_says_the_contract_version():
     args = by_path("/etc/snaphouse/contract")
-    # The vars file pins the version (test above), so the file reads house_contract=1.
+    # The vars file pins the version (test above), so the file reads house_contract=2.
     assert args["content"] == "house_contract={{ house_contract_version }}\n"
     assert args["owner"] == "root" and args["mode"] == "0644"
 
@@ -124,7 +124,7 @@ def test_verify_check_is_installed_with_one_static_dest_and_the_marker():
     assert "snaphouse-managed-check" in text.splitlines()[1]
     for needle in (
         "/etc/snaphouse/contract",
-        "house_contract=1",
+        "house_contract=2",
         "/etc/nginx/homelab.d",
         "/usr/local/sbin/house-nginx-reload",
     ):

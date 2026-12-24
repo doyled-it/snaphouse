@@ -1,0 +1,16 @@
+[Unit]
+Description=snaphouse post-boot check (verify, roll back a bad weekly update)
+Wants=network-online.target
+After=network-online.target multi-user.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/snaphouse
+# Waits for the machine to settle, runs the on-device checks and the post-boot hooks, and rolls
+# the last window back once when the checks fail. Runs at every boot, and only reports after an
+# ordinary reboot.
+ExecStart=/opt/snaphouse/bin/snaphouse maint verify-after-boot
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

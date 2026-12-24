@@ -35,7 +35,9 @@ class Boot:
             )
         for name in cache:
             old = next(c for c in CHANGED if c["name"] == name)["old"]
-            (self.paths.apt_archives / f"{name}_{old}_arm64.deb").write_text("deb")
+            saved = self.paths.rollback_dir / "2026-12-29"
+            saved.mkdir(parents=True, exist_ok=True)
+            (saved / f"{name}_{old}_arm64.deb").write_text("deb")
 
     def verify(self):
         ok = self.verify_results.pop(0) if len(self.verify_results) > 1 else self.verify_results[0]
@@ -67,12 +69,15 @@ def test_a_healthy_boot_clears_the_marker_and_reports_success(tmp_path):
     assert b.notify.alerts == []
 
 
-def test_a_failed_verify_rolls_back_from_the_cache_and_reboots_once(tmp_path):
+def test_a_failed_verify_rolls_back_from_the_saved_copies_and_reboots_once(tmp_path):
     b = Boot(tmp_path, verify=(False,))
     result = b.run()
     assert result.rolled_back
-    install = next(c for c in b.system.calls if c[:2] == ["apt-get", "install"])
-    assert "--allow-downgrades" in install
+    check = next(c for c in b.system.calls if c[:3] == ["apt-get", "-s", "install"])
+    assert "--allow-downgrades" in check
+    install = next(c for c in b.system.calls if c[:2] == ["dpkg", "-i"])
+    assert "--force-confold" in install
+    assert b.system.index("apt-get", "-s", "install") < b.system.index("dpkg", "-i")
     debs = [a for a in install if a.endswith(".deb")]
     assert [d.rsplit("/", 1)[1] for d in debs] == ["libc6_2.36-1_arm64.deb", "linux-image-rpi_6.1.0-1_arm64.deb"]
     assert sum(1 for c in b.system.calls if c[:2] == ["systemctl", "reboot"]) == 1
@@ -84,15 +89,15 @@ def test_a_failed_verify_rolls_back_from_the_cache_and_reboots_once(tmp_path):
 def test_a_package_that_was_new_in_the_window_is_not_part_of_the_rollback(tmp_path):
     b = Boot(tmp_path, verify=(False,))
     b.run()
-    install = next(c for c in b.system.calls if c[:2] == ["apt-get", "install"])
+    install = next(c for c in b.system.calls if c[:2] == ["dpkg", "-i"])
     assert not any("newpkg" in a for a in install)
 
 
 def test_a_package_missing_from_the_cache_is_named_and_the_rest_is_still_rolled_back(tmp_path):
     b = Boot(tmp_path, verify=(False,), cache=("libc6",))
     result = b.run()
-    install = next(c for c in b.system.calls if c[:2] == ["apt-get", "install"])
-    assert [a for a in install if a.endswith(".deb")] == [str(b.paths.apt_archives / "libc6_2.36-1_arm64.deb")]
+    install = next(c for c in b.system.calls if c[:2] == ["dpkg", "-i"])
+    assert [a for a in install if a.endswith(".deb")] == [str(b.paths.rollback_dir / "2026-12-29" / "libc6_2.36-1_arm64.deb")]
     assert "linux-image-rpi" in b.notify.alerts[0]["message"]
     assert result.rolled_back is False and result.ok is False
     assert b.system.has("systemctl", "reboot")
@@ -101,7 +106,7 @@ def test_a_package_missing_from_the_cache_is_named_and_the_rest_is_still_rolled_
 def test_nothing_in_the_cache_means_no_reinstall_no_reboot_and_an_owner_alert(tmp_path):
     b = Boot(tmp_path, verify=(False,), cache=())
     result = b.run()
-    assert not b.system.has("apt-get", "install")
+    assert not b.system.has("dpkg", "-i")
     assert not b.system.has("systemctl", "reboot")
     assert not result.rolled_back
     assert "owner" in b.notify.alerts[0]["message"].lower()
@@ -110,7 +115,7 @@ def test_nothing_in_the_cache_means_no_reinstall_no_reboot_and_an_owner_alert(tm
 
 def test_a_failed_apt_reinstall_does_not_reboot(tmp_path):
     b = Boot(tmp_path, verify=(False,))
-    b.system.rc[("apt-get", "install")] = [(100, "E: broken")]
+    b.system.rc[("dpkg", "-i")] = [(100, "E: broken")]
     result = b.run()
     assert not b.system.has("systemctl", "reboot")
     assert not result.rolled_back and "owner" in b.notify.alerts[0]["message"].lower()
@@ -122,7 +127,7 @@ def test_the_boot_after_a_rollback_that_still_fails_stops_and_asks_for_the_owner
     b.system.calls.clear()
     b.notify.sent.clear()
     b.run_again = b.run()  # second boot: pending marker still there, stamp exists
-    assert not b.system.has("apt-get", "install")
+    assert not b.system.has("dpkg", "-i")
     assert not b.system.has("systemctl", "reboot")
     assert "owner" in b.notify.alerts[0]["message"].lower()
     assert b.notify.records[0]["ok"] is False
@@ -171,14 +176,14 @@ def test_a_pi_says_nothing_after_an_ordinary_boot(tmp_path):
 def test_an_ordinary_boot_with_a_failing_verify_alerts_but_never_rolls_back(tmp_path):
     b = Boot(tmp_path, pending=False, verify=(False,))
     result = b.run()
-    assert not result.ok and not b.system.has("apt-get", "install")
+    assert not result.ok and not b.system.has("dpkg", "-i")
     assert b.notify.alerts[0]["priority"] == "high"
 
 
 def test_a_failing_post_boot_hook_alerts_but_does_not_roll_back(tmp_path):
     b = Boot(tmp_path, hooks=FakeHooks(post=[1]))
     result = b.run()
-    assert result.ok and not b.system.has("apt-get", "install")
+    assert result.ok and not b.system.has("dpkg", "-i")
     assert any("10-test" in a["message"] for a in b.notify.alerts)
     assert not b.paths.pending.exists()
 
@@ -199,4 +204,4 @@ def test_a_corrupt_pending_marker_is_treated_as_an_ordinary_boot(tmp_path):
     b.paths.state_dir.mkdir(parents=True, exist_ok=True)
     b.paths.pending.write_text("{not json")
     assert b.run().ok
-    assert not b.system.has("apt-get", "install")
+    assert not b.system.has("dpkg", "-i")

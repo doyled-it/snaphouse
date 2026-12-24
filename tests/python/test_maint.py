@@ -35,6 +35,8 @@ class World:
         self.hooks = hooks or FakeHooks()
         self.config = config or maint.Config()
 
+    clock_day = "2026-12-29"
+
     def run(self, **kw):
         return maint.run_window(
             clock=self.clock,
@@ -101,7 +103,7 @@ def test_the_pending_daily_reboot_is_cancelled_before_anything_else(world):
 
 def test_apt_runs_with_the_dpkg_lock_wait_and_keeps_old_config_files(world):
     world.run()
-    upgrade = next(c for c in world.system.calls if "dist-upgrade" in c)
+    upgrade = next(c for c in world.system.calls if "dist-upgrade" in c and "-s" not in c)
     assert "DPkg::Lock::Timeout=600" in upgrade
     assert "Dpkg::Options::=--force-confold" in upgrade
     assert "-y" in upgrade
@@ -144,21 +146,65 @@ def test_dist_upgrade_failure_alerts_and_does_not_reboot(world):
     assert world.notify.alerts[0]["priority"] == "high"
 
 
-def test_docker_packages_are_held_when_configured_and_only_when_installed(tmp_path):
+def test_the_docker_stack_is_held_for_the_window_and_released_after(tmp_path):
     w = World(tmp_path, config=maint.Config(hold_docker=True))
-    w.system.installed["docker-ce"] = ("5:27.0", "arm64")
-    w.run()
-    holds = [c for c in w.system.calls if c[:2] == ["apt-mark", "hold"]]
-    assert holds == [["apt-mark", "hold", "docker-ce"]]
-    assert w.system.index("apt-mark", "hold") < next(
-        i for i, c in enumerate(w.system.calls) if "dist-upgrade" in c
+    w.system.installed.update(
+        {"docker.io": ("20.10.24", "amd64"), "containerd": ("1.6", "amd64"), "runc": ("1.1", "amd64"), "curl": ("7", "amd64")}
     )
+    w.run()
+    holds = [c[2] for c in w.system.calls if c[:2] == ["apt-mark", "hold"]]
+    unholds = [c[2] for c in w.system.calls if c[:2] == ["apt-mark", "unhold"]]
+    assert holds == ["docker.io", "containerd", "runc"] and sorted(unholds) == sorted(holds)
+    upgrade = next(i for i, c in enumerate(w.system.calls) if "dist-upgrade" in c and "-s" not in c)
+    assert w.system.index("apt-mark", "hold") < upgrade < w.system.index("apt-mark", "unhold")
+
+
+def test_both_docker_plugins_are_on_the_hold_list():
+    assert {"docker-compose-plugin", "docker-buildx-plugin"} <= set(maint.DOCKER_PACKAGES)
+
+
+def test_a_package_the_owner_already_holds_stays_held(tmp_path):
+    w = World(tmp_path, config=maint.Config(hold_docker=True))
+    w.system.installed["runc"] = ("1.1", "amd64")
+    w.system.held = ["runc"]
+    w.run()
+    assert not w.system.has("apt-mark", "hold") and not w.system.has("apt-mark", "unhold")
+
+
+def test_holds_are_released_even_when_the_upgrade_fails(tmp_path):
+    w = World(tmp_path, config=maint.Config(hold_docker=True))
+    w.system.installed["runc"] = ("1.1", "amd64")
+    w.system.rc[("apt-get", "-y")] = [(100, "E: broken")]
+    assert not w.run().ok
+    assert w.system.has("apt-mark", "unhold", "runc")
 
 
 def test_docker_packages_are_not_touched_when_not_configured(world):
-    world.system.installed["docker-ce"] = ("5:27.0", "arm64")
+    world.system.installed["docker.io"] = ("20.10.24", "amd64")
     world.run()
     assert not world.system.has("apt-mark")
+
+
+def test_an_upgrade_that_would_remove_packages_stops_before_changing_anything(world):
+    world.system.removals = ["libfoo"]
+    result = world.run()
+    assert not result.ok and "remove" in result.error
+    assert not any("dist-upgrade" in c and "-s" not in c for c in world.system.calls)
+    assert not world.system.has("systemctl", "reboot")
+    assert world.notify.alerts[0]["priority"] == "high" and "libfoo" in world.notify.alerts[0]["message"]
+
+
+def test_the_window_never_touches_apt_sources_or_the_release(world):
+    world.run()
+    text = " ".join(" ".join(c) for c in world.system.calls)
+    assert "sources" not in text and "full-upgrade" not in text and "do-release-upgrade" not in text
+
+
+def test_a_paused_file_skips_the_whole_window(world):
+    world.paths.state_dir.mkdir(parents=True)
+    world.paths.paused.write_text("")
+    result = world.run()
+    assert result.ok and world.system.calls == [] and world.notify.sent == []
 
 
 def test_old_snapshots_are_pruned_to_the_last_eight(world):
@@ -201,7 +247,7 @@ def test_the_window_holds_the_lock_while_apt_runs(world):
     seen = []
 
     def probe(argv):
-        if "dist-upgrade" in argv:
+        if "dist-upgrade" in argv and "-s" not in argv:
             other = open(world.paths.lock, "w")
             try:
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -315,3 +361,45 @@ def test_config_loads_from_json_and_falls_back_to_defaults(tmp_path):
     assert cfg.hold_docker is True and cfg.hard_stop == "04:50" and cfg.defer_until == "04:30"
     paths.config.write_text("{not json")
     assert maint.load_config(paths.config) == maint.Config()
+
+
+# Rollback copies: saved before the upgrade, because repos drop old versions.
+
+
+def test_the_window_saves_a_copy_of_every_package_the_upgrade_replaces_before_upgrading(world):
+    world.system.installed = {"libc6": ("2.36-1", "arm64"), "curl": ("7.0-1", "arm64")}
+    world.system.upgrades = {"libc6": "2.36-2", "newpkg": "1.0"}
+    (world.paths.apt_archives / "libc6_2.36-1_arm64.deb").write_text("cached")
+    world.run()
+    saved = world.paths.rollback_dir / world.clock_day
+    assert sorted(p.name for p in saved.iterdir()) == ["libc6_2.36-1_arm64.deb"]
+    assert (saved / "libc6_2.36-1_arm64.deb").read_text() == "cached"
+    assert world.system.index("apt-get", "-s") < world.system.index("apt-get", "-y")
+    # a cached file means no repack
+    assert not any(c[:2] == ["sh", "-c"] for c in world.system.calls)
+
+
+def test_a_package_not_in_the_cache_is_rebuilt_with_dpkg_repack(world):
+    world.system.installed = {"libc6": ("2.36-1", "arm64")}
+    world.system.upgrades = {"libc6": "2.36-2"}
+    world.run()
+    repack = next(c for c in world.system.calls if c[:2] == ["sh", "-c"])
+    assert "dpkg-repack" in repack[2] and repack[-1] == "libc6"
+    assert (world.paths.rollback_dir / world.clock_day / "libc6_2.36-1_arm64.deb").read_text() == "repacked"
+
+
+def test_a_package_that_cannot_be_saved_does_not_stop_the_window(world):
+    world.system.installed = {"libc6": ("2.36-1", "arm64")}
+    world.system.upgrades = {"libc6": "2.36-2"}
+    world.system.repack_fail = {"libc6"}
+    result = world.run()
+    assert result.ok and world.system.has("apt-get", "-y")
+
+
+def test_only_the_last_two_windows_keep_their_copies(world):
+    for day in ("2026-12-01", "2026-12-08", "2026-12-15"):
+        (world.paths.rollback_dir / day).mkdir(parents=True)
+    world.system.installed = {"libc6": ("2.36-1", "arm64")}
+    world.system.upgrades = {"libc6": "2.36-2"}
+    world.run()
+    assert sorted(p.name for p in world.paths.rollback_dir.iterdir()) == ["2026-12-15", world.clock_day]

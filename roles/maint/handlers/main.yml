@@ -1,0 +1,7 @@
+---
+- name: Reload systemd for the maintenance window
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: common_systemd_init
+  tags:
+    - service

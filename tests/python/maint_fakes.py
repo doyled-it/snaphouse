@@ -43,6 +43,9 @@ class FakeSystem:
     upgrade_cost_s: float = 0
     creates_reboot_required: bool = False
     on_call: object = None
+    removals: list = field(default_factory=list)  # names the simulated upgrade would remove
+    held: list = field(default_factory=list)  # names already held by the owner
+    repack_fail: set = field(default_factory=set)  # names dpkg-repack cannot rebuild
 
     def __call__(self, argv, *, timeout=None, env=None):
         argv = list(argv)
@@ -55,6 +58,23 @@ class FakeSystem:
         if argv[:1] == ["dpkg-query"]:
             lines = [f"{n}\t{v}\t{a}\tii " for n, (v, a) in sorted(self.installed.items())]
             return maint.Proc(0, "\n".join(lines) + "\n")
+        if "dist-upgrade" in argv and "-s" in argv:
+            lines = [
+                f"Inst {n} [{self.installed[n][0]}] ({v} Debian:12/stable [{self.installed[n][1]}])"
+                for n, v in self.upgrades.items()
+                if n in self.installed
+            ]
+            lines += [f"Inst {n} ({v} Debian:12/stable [all])" for n, v in self.upgrades.items() if n not in self.installed]
+            lines += [f"Remv {n} [1.0]" for n in self.removals]
+            return maint.Proc(0, "\n".join(lines) + "\n")
+        if argv[:2] == ["apt-mark", "showhold"]:
+            return maint.Proc(0, "\n".join(self.held) + "\n")
+        if argv[:2] == ["sh", "-c"] and "dpkg-repack" in argv[2]:
+            directory, name = Path(argv[4]), argv[5]
+            if name not in self.repack_fail:
+                version, arch = self.installed[name]
+                (directory / f"{name}_{version}_{arch}.deb").write_text("repacked")
+            return maint.Proc(0, "")
         if "dist-upgrade" in argv and "-s" not in argv:
             for name, version in self.upgrades.items():
                 arch = self.installed.get(name, ("", "arm64"))[1]

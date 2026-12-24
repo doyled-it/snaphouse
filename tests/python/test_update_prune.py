@@ -199,6 +199,7 @@ def test_expected_checks_reads_the_real_host_inventory():
         "selfupdate.sh",
         "snapclient.sh",
         "nightstand.sh",
+        "maint.sh",  # the weekly window, on every host
     }
     assert "artadmin.sh" not in office
 
