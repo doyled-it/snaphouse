@@ -199,3 +199,14 @@ def test_the_url_and_token_are_not_in_the_spool_file(world):
     send(world, "t", "m")
     text = spooled(world)[0].read_text()
     assert TOKEN not in text and "127.0.0.1" not in text
+
+
+def test_configured_is_true_only_with_url_and_token(tmp_path):
+    from snaphouse import notify
+
+    settings = tmp_path / "local.yml"
+    assert notify.configured(settings) is False  # missing file
+    settings.write_text("ntfy_url: https://ntfy.invalid\n")
+    assert notify.configured(settings) is False  # no token
+    settings.write_text("ntfy_url: https://ntfy.invalid\nntfy_token: tk_x\n")
+    assert notify.configured(settings) is True

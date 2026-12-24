@@ -152,7 +152,7 @@ def test_only_the_trivy_binary_is_extracted_into_usr_local_bin():
     assert args["mode"] == "0755" and args["owner"] == "root"
 
 
-def test_the_role_stays_free_of_em_dashes_and_private_data():
+def test_the_role_stays_free_of_em_dashes():
     for path in list(ROLE.rglob("*")) + [REPO / "lib/snaphouse/watch.py", REPO / "lib/snaphouse/scan.py"]:
         if path.is_file():
             text = path.read_text()

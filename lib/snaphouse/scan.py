@@ -37,6 +37,7 @@ from pathlib import Path
 STATE_PATH = Path("/var/lib/snaphouse/scan.json")
 OS_RELEASE = Path("/etc/os-release")
 DEBSECAN_TIMEOUT_S = 600
+TRIVY_DB_REPOSITORY = "ghcr.io/aquasecurity/trivy-db:2"  # trivy's default tries mirror.gcr.io first
 TRIVY_TIMEOUT_S = 1200
 DOCKER_TIMEOUT_S = 60
 ALERT_LINES = 30
@@ -225,7 +226,8 @@ def run_scan(
             for image in images:
                 proc = run(
                     [
-                        "trivy", "image", "--quiet", "--ignore-unfixed",
+                        "trivy", "image", "--quiet", "--ignore-unfixed", "--skip-version-check",
+                        "--db-repository", TRIVY_DB_REPOSITORY,
                         "--severity", "HIGH,CRITICAL", "--format", "json", image,
                     ],
                     timeout=TRIVY_TIMEOUT_S,

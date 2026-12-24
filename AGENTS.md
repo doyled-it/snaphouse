@@ -1699,13 +1699,15 @@ and `/etc/snaphouse/maint.json` but leaves the timer stopped. Rules for anyone c
   and start with `maint_enabled`. Both exit 0 whatever happens and never fail a machine; ntfy trouble never matters.
   - *Watch.* Root filesystem over 85 percent alerts once a calendar day while over. Memory: with
     `/proc/pressure/memory`, `some avg60` above 20; without it (the Pis' kernels have PSI off) MemAvailable under 10
-    percent of MemTotal or swap use over 50 percent. Three bad samples in a row alert once for the episode and the first
+    percent of MemTotal, or under 25 percent with swap use over 50 percent (swap alone is not a trigger: a Pi's small swap sits
+    above half with RAM free). Three bad samples in a row alert once for the episode and the first
     good sample sends a recovery note. State `/var/lib/snaphouse/watch.json` (0600, atomic; a corrupt file is reset). A
-    send that did not go out is not remembered, so the next run retries (notify also spools it, so a duplicate is possible,
-    a miss is not). An alert or recovery also leaves a `watch` record on the log topic.
+    send that did not go out is not remembered, so the next run retries; but when ntfy is configured (`notify.configured()`)
+    notify has spooled it, so it counts as delivered and an outage yields one spooled alert, not one per run. An alert or recovery also leaves a `watch` record on the log topic.
   - *Scan.* `debsecan --suite <codename> --only-fixed --format summary`, kept to lines saying "high urgency" (the
     `packages` format has no urgency), plus on the hub `trivy image --quiet --ignore-unfixed --severity HIGH,CRITICAL
-    --format json` for each distinct image `docker ps` lists. Only findings absent from last week's
+    --format json --db-repository ghcr.io/aquasecurity/trivy-db:2 --skip-version-check` for each distinct image `docker ps`
+    lists (the pinned DB repository keeps ghcr.io the only database host; trivy's default tries `mirror.gcr.io` first). Only findings absent from last week's
     `/var/lib/snaphouse/scan.json` (0600, atomic) alert, at high priority, cut at 30 lines. A tool that fails keeps its
     source's old findings and sends one default priority "scan incomplete" notice. Every run leaves a `scan` record with
     `cve_high`. Limit stated, not hidden: Debian's tracker has no entry for Raspberry Pi Foundation packages.

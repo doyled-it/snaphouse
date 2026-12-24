@@ -24,6 +24,7 @@ class Host:
         self.now = T0
         self.sample = GOOD
         self.sent_ok = True
+        self.configured = False
 
     def _notify(self, title, message, **kw):
         self.notify(title, message, **kw)
@@ -32,6 +33,7 @@ class Host:
     def run(self, **kw):
         sample = kw.pop("sample", self.sample)
         result = watch.run_watch(
+            configured=lambda: self.configured,
             now=self.now,
             sample=lambda: sample,
             notify=self._notify,
@@ -107,6 +109,15 @@ def test_a_failed_disk_alert_is_retried_next_run(tmp_path):
     assert len(host.alerts) == 3  # delivered once, then quiet
 
 
+def test_a_spooled_disk_alert_counts_as_delivered_while_ntfy_is_down(tmp_path):
+    host = Host(tmp_path)
+    host.sent_ok = False  # the server is down, notify spooled it
+    host.configured = True
+    for _ in range(5):
+        host.run(sample=disk(90))
+    assert len(host.alerts) == 1  # one spooled alert, not one per 10 minute run
+
+
 # Memory -----------------------------------------------------------------------------
 
 
@@ -154,6 +165,18 @@ def test_a_failed_memory_alert_is_retried_and_no_recovery_for_an_unsent_alert(tm
     assert len(host.alerts) == 2  # third and fourth sample both tried
     host.run(sample=mem(False))
     assert len(host.alerts) == 2  # nobody was told about the problem, so no recovery either
+
+
+def test_a_spooled_memory_alert_and_recovery_are_sent_once_while_ntfy_is_down(tmp_path):
+    host = Host(tmp_path)
+    host.sent_ok = False
+    host.configured = True
+    for _ in range(8):
+        host.run(sample=mem(True))
+    assert len(host.alerts) == 1
+    for _ in range(4):
+        host.run(sample=mem(False))
+    assert len(host.alerts) == 2  # the alert and one recovery note
 
 
 def test_a_failed_recovery_note_is_retried(tmp_path):
@@ -240,14 +263,19 @@ MEMINFO_OK = "MemTotal: 1000000 kB\nMemAvailable: 500000 kB\nSwapTotal: 100000 k
 MEMINFO_LOW = "MemTotal: 1000000 kB\nMemAvailable: 99999 kB\nSwapTotal: 100000 kB\nSwapFree: 90000 kB\n"
 MEMINFO_10 = "MemTotal: 1000000 kB\nMemAvailable: 100000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
 MEMINFO_SWAP = "MemTotal: 1000000 kB\nMemAvailable: 500000 kB\nSwapTotal: 100000 kB\nSwapFree: 49000 kB\n"
+MEMINFO_SWAP_LOWISH = "MemTotal: 1000000 kB\nMemAvailable: 200000 kB\nSwapTotal: 100000 kB\nSwapFree: 49000 kB\n"
+MEMINFO_LOWISH = "MemTotal: 1000000 kB\nMemAvailable: 200000 kB\nSwapTotal: 100000 kB\nSwapFree: 90000 kB\n"
 MEMINFO_NOSWAP = "MemTotal: 1000000 kB\nMemAvailable: 500000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
 
 
-def test_meminfo_low_available_or_heavy_swap_is_bad():
+def test_meminfo_low_available_or_low_available_with_heavy_swap_is_bad():
     assert watch.meminfo_bad(MEMINFO_OK) is False
     assert watch.meminfo_bad(MEMINFO_LOW) is True
     assert watch.meminfo_bad(MEMINFO_10) is False  # exactly 10 percent is not under
-    assert watch.meminfo_bad(MEMINFO_SWAP) is True
+    # a small Pi swap parks idle pages: 60 percent swap with plenty of RAM is fine
+    assert watch.meminfo_bad(MEMINFO_SWAP) is False
+    assert watch.meminfo_bad(MEMINFO_SWAP_LOWISH) is True  # under 25 percent free and swap over half
+    assert watch.meminfo_bad(MEMINFO_LOWISH) is False  # under 25 percent free alone is not enough
     assert watch.meminfo_bad(MEMINFO_NOSWAP) is False
     assert watch.meminfo_bad("nonsense") is None
 

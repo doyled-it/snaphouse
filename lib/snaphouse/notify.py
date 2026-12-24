@@ -56,6 +56,15 @@ def _load_config(settings: Path) -> dict | None:
     return {"url": url, "token": token, "topics": topics}
 
 
+def configured(settings: Path = LOCAL_SETTINGS) -> bool:
+    """Whether ntfy is set up (url and token present). When True, a `send` that
+    returned False was spooled for the next call, so the caller need not resend it."""
+    try:
+        return _load_config(Path(settings)) is not None
+    except Exception:  # noqa: BLE001 - never raise into the caller
+        return False
+
+
 def _post(config: dict, item: dict) -> bool | None:
     """POST one message. True: delivered. False: drop it. None: keep and retry."""
     topic = config["topics"].get(item["topic"], DEFAULT_TOPICS["alert"])

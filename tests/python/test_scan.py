@@ -147,6 +147,8 @@ def test_the_hub_scans_each_distinct_running_image_once(tmp_path):
             assert flag in call
         assert call[call.index("--severity") + 1] == "HIGH,CRITICAL"
         assert call[call.index("--format") + 1] == "json"
+        assert call[call.index("--db-repository") + 1] == "ghcr.io/aquasecurity/trivy-db:2"
+        assert "--skip-version-check" in call
     assert ["docker", "ps", "--format", "{{.Image}}"] in box.tools.calls
 
 

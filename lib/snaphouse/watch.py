@@ -9,12 +9,15 @@ has gone wrong, once, not every ten minutes.
   episode, and the first good sample after it sends a recovery note. A sample is
   bad when `/proc/pressure/memory` says `some avg60` is above 20, or, on a host
   without pressure stall information (the Pis' kernels have it off), when
-  MemAvailable is under 10 percent of MemTotal or swap use is over 50 percent.
+  MemAvailable is under 10 percent of MemTotal, or MemAvailable is under 25 percent
+  and swap use is over 50 percent. Swap alone is not a trigger: a Pi with a small
+  swap parks idle pages there and sits above half with plenty of RAM free.
 
 State is /var/lib/snaphouse/watch.json (0600, written atomically). A corrupt or
 oddly shaped file is reset. A send that did not go out is not remembered as sent,
-so the next run tries again (notify spools it as well, so a rare duplicate is
-possible; a missed alert is not). Nothing here can fail a machine: every error is
+so the next run tries again, unless ntfy is configured: then notify has spooled it
+and flushes it later, so it counts as delivered (one spooled alert while the server
+is down, not one per run). A host without ntfy settings keeps retrying. Nothing here can fail a machine: every error is
 swallowed and the exit status is 0.
 """
 
@@ -39,6 +42,7 @@ DISK_LIMIT_PCT = 85
 PSI_LIMIT = 20.0
 MEM_AVAILABLE_MIN_PCT = 10
 SWAP_USED_MAX_PCT = 50
+SWAP_MEM_AVAILABLE_MAX_PCT = 25
 BAD_SAMPLES = 3
 
 
@@ -68,13 +72,15 @@ def _meminfo_kb(text: str, key: str) -> int | None:
 
 
 def meminfo_bad(text: str) -> bool | None:
-    """MemAvailable under 10 percent of total, or swap more than half used."""
+    """MemAvailable under 10 percent of total, or under 25 percent with swap over half used."""
     total = _meminfo_kb(text, "MemTotal")
     available = _meminfo_kb(text, "MemAvailable")
     if not total or available is None:
         return None
     if available * 100 < total * MEM_AVAILABLE_MIN_PCT:
         return True
+    if available * 100 >= total * SWAP_MEM_AVAILABLE_MAX_PCT:
+        return False
     swap_total = _meminfo_kb(text, "SwapTotal") or 0
     swap_free = _meminfo_kb(text, "SwapFree")
     if swap_total > 0 and swap_free is not None:
@@ -183,8 +189,28 @@ def _log(notify, host, now, ok, disk_pct) -> None:
     _send(notify, f"{host} watch", "", topic="log", priority="min", record=_record(host, now, ok, disk_pct))
 
 
-def run_watch(*, now: datetime, sample: Callable[[], Sample], notify, state_path: Path, host: str) -> dict:
-    """One reading. Returns the state it saved."""
+def run_watch(
+    *,
+    now: datetime,
+    sample: Callable[[], Sample],
+    notify,
+    state_path: Path,
+    host: str,
+    configured: Callable[[], bool] = lambda: False,
+) -> dict:
+    """One reading. Returns the state it saved.
+
+    `configured` says whether ntfy is set up: a send that returned False then was
+    spooled, which counts as delivered for the state.
+    """
+    def _delivered(sent: bool) -> bool:
+        if sent:
+            return True
+        try:
+            return bool(configured())
+        except Exception:  # noqa: BLE001
+            return False
+
     state = load_state(state_path)
     reading = sample()
     today = now.date().isoformat()
@@ -199,7 +225,7 @@ def run_watch(*, now: datetime, sample: Callable[[], Sample], notify, state_path
                 priority="high",
                 tags=("floppy_disk",),
             )
-            if sent:
+            if _delivered(sent):
                 disk["alerted_day"] = today
                 _log(notify, host, now, False, reading.disk_pct)
     else:
@@ -221,7 +247,7 @@ def run_watch(*, now: datetime, sample: Callable[[], Sample], notify, state_path
                 priority="high",
                 tags=("warning",),
             )
-            if sent:
+            if _delivered(sent):
                 memory["alerting"] = True
                 _log(notify, host, now, False, reading.disk_pct)
     else:
@@ -234,7 +260,7 @@ def run_watch(*, now: datetime, sample: Callable[[], Sample], notify, state_path
                 priority="default",
                 tags=("white_check_mark",),
             )
-            if sent:
+            if _delivered(sent):
                 memory["alerting"] = False
                 _log(notify, host, now, True, reading.disk_pct)
 
@@ -258,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
             now=datetime.now().astimezone(),
             sample=read_sample,
             notify=notify_mod.send,
+            configured=notify_mod.configured,
             state_path=STATE_PATH,
             host=socket.gethostname(),
         )
