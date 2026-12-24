@@ -398,6 +398,9 @@ def run_window(
             result.ok = proc.rc == 0
             return result
 
+        # A new window starts clean: last week's rollback stamp no longer applies.
+        paths.rollback_stamp.unlink(missing_ok=True)
+
         # The daily unattended-upgrades job may have scheduled a reboot; the window
         # owns the reboot decision on its night.
         apt(["shutdown", "-c"])
@@ -485,6 +488,185 @@ def run_window(
         return result
 
 
+# Verify after boot and rollback -----------------------------------------------------
+
+
+def _deb_name(pkg: dict) -> str:
+    # apt stores an epoch colon as %3a in cached file names.
+    return f"{pkg['name'].split(':')[0]}_{pkg['old'].replace(':', '%3a')}_{pkg['arch']}.deb"
+
+
+def rollback(paths: Paths, changed: list[dict], apt) -> tuple[bool, list[str], list[str]]:
+    """Reinstall the versions the window replaced, from the apt .deb cache.
+
+    Returns (installed_something, rolled_back_names, missing_names). Only packages
+    that existed before the window are touched (a package the window installed is
+    left alone). Packages whose old .deb is no longer in the cache are reported in
+    `missing`; the rest are still reinstalled. Nothing is rebooted here.
+    """
+    found: list[Path] = []
+    names: list[str] = []
+    missing: list[str] = []
+    for pkg in changed:
+        if not pkg.get("old"):
+            continue
+        deb = paths.apt_archives / _deb_name(pkg)
+        if deb.is_file():
+            found.append(deb)
+            names.append(pkg["name"])
+        else:
+            missing.append(pkg["name"])
+    if not found:
+        return False, [], missing
+    proc = apt(
+        [
+            "apt-get",
+            "install",
+            "-y",
+            "--allow-downgrades",
+            "-o",
+            "DPkg::Lock::Timeout=600",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+            *[str(d) for d in found],
+        ]
+    )
+    if proc.rc != 0:
+        return False, [], [*missing, *names]
+    return True, names, missing
+
+
+def _read_pending(paths: Paths) -> dict | None:
+    try:
+        data = json.loads(paths.pending.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("changed"), list) else None
+
+
+def _real_verify() -> tuple[bool, str]:
+    from snaphouse import verify
+
+    results = verify.run_checks(verify.verify_dir())
+    failed = [f"{name}: {detail}" if detail else name for name, ok, detail in results if not ok]
+    return not failed, "; ".join(failed)
+
+
+def verify_after_boot(
+    *,
+    clock,
+    apt,
+    hooks,
+    notify,
+    paths: Paths,
+    config: Config = Config(),
+    host: str | None = None,
+    verify: Callable[[], tuple[bool, str]] = _real_verify,
+    disk_pct: Callable[[], int] = disk_used_pct,
+) -> Result:
+    """Check the machine after a boot and roll the window back when it is unhealthy.
+
+    Runs on every boot. With no window pending (an ordinary or daily-upgrade
+    reboot) a failure only alerts. With a window pending, a failed verify
+    reinstalls the recorded versions and reboots once; the `rollback-done` stamp
+    stops a second rollback, so a machine that is still unhealthy after one gets a
+    clear "needs the owner" alert instead of a reboot loop. Post-boot hooks
+    (contract v2) alert on failure and never roll back.
+    """
+    host = host or socket.gethostname()
+    pending = _read_pending(paths)
+    result = Result(
+        ok=True,
+        upgraded=int(pending.get("upgraded", 0)) if pending else 0,
+        rebooted=pending is not None,
+        rolled_back=paths.rollback_stamp.exists() and pending is not None,
+        changed=list(pending["changed"]) if pending else [],
+    )
+
+    clock.sleep(config.settle_s)
+
+    try:
+        healthy, detail = verify()
+    except Exception as exc:  # noqa: BLE001 - a crashing check is a failing check
+        healthy, detail = False, f"a check crashed ({type(exc).__name__})"
+
+    for name, code in hooks.post_boot():
+        if code != 0:
+            _safe_notify(
+                notify,
+                f"{host} post-boot hook failed",
+                f"The post-boot hook {name} exited {code}.",
+                priority="high",
+                tags=("warning",),
+            )
+
+    if config.is_hub:
+        _safe_notify(notify, f"{host} rebooted", "The hub rebooted. The app needs unlocking.")
+
+    if healthy:
+        paths.pending.unlink(missing_ok=True)
+        if pending:
+            send_record(notify, host, clock.now(), result, disk_pct(), paths)
+        return result
+
+    result.ok = False
+    result.error = detail
+    if pending is None:
+        _safe_notify(
+            notify,
+            f"{host} failed its health check",
+            f"After booting, the machine failed its health check: {detail}",
+            priority="high",
+            tags=("warning",),
+        )
+        return result
+
+    if paths.rollback_stamp.exists():
+        paths.pending.unlink(missing_ok=True)
+        _safe_notify(
+            notify,
+            f"{host} needs the owner",
+            "The machine is still unhealthy after a rollback, so nothing more will be tried. "
+            f"The owner needs to look at it. {detail}",
+            priority="high",
+            tags=("rotating_light",),
+        )
+        send_record(notify, host, clock.now(), result, disk_pct(), paths)
+        return result
+
+    did, rolled, missing = rollback(paths, result.changed, apt)
+    missing_text = f" Not in the package cache, so not rolled back: {', '.join(missing)}." if missing else ""
+    if not did:
+        paths.pending.unlink(missing_ok=True)
+        _safe_notify(
+            notify,
+            f"{host} needs the owner",
+            "The health check failed after the update and nothing could be rolled back. "
+            f"The owner needs to look at it. {detail}.{missing_text}",
+            priority="high",
+            tags=("rotating_light",),
+        )
+        send_record(notify, host, clock.now(), result, disk_pct(), paths)
+        return result
+
+    try:
+        paths.state_dir.mkdir(parents=True, exist_ok=True)
+        paths.rollback_stamp.write_text(clock.now().isoformat(timespec="seconds") + "\n")
+    except OSError:
+        pass
+    result.rolled_back = not missing
+    _safe_notify(
+        notify,
+        f"{host} rolled back",
+        f"The health check failed after the update ({detail}). Reinstalled: {', '.join(rolled)}. "
+        f"Rebooting once to check.{missing_text}",
+        priority="high",
+        tags=("warning",),
+    )
+    apt(["systemctl", "reboot"])
+    return result
+
+
 # Command line ---------------------------------------------------------------------
 
 
@@ -529,11 +711,15 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
         )
         return 0 if result.ok else 1
-    return verify_after_boot_main(paths, config, hooks, notify_mod.send)
-
-
-def verify_after_boot_main(paths, config, hooks, notify) -> int:  # replaced in the rollback task
-    return 0
+    result = verify_after_boot(
+        clock=SystemClock(),
+        apt=run_command,
+        hooks=hooks,
+        notify=notify_mod.send,
+        paths=paths,
+        config=config,
+    )
+    return 0 if result.ok else 1
 
 
 if __name__ == "__main__":
