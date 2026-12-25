@@ -105,13 +105,15 @@
       # Not ansible.builtin.apt with deb=: that module skips a .deb whose Version
       # is already installed, so the wrong codename build (same Version, other
       # libflac) would stay. --reinstall replaces it, and still installs when the
-      # package is absent or a different version. This block only runs when the
+      # package is absent or a different version, and --allow-downgrades keeps the
+      # old dpkg -i behaviour of installing the pin over a newer build. This block only runs when the
       # build needs replacing, so the task always counts as a change.
       ansible.builtin.command:
         argv:
           - apt-get
           - install
           - --reinstall
+          - --allow-downgrades
           - -y
           - "{{ snapcast_pkg_tmp.path }}/{{ snapcast_pkg_name }}.deb"
       environment:

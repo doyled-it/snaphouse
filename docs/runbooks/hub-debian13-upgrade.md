@@ -110,7 +110,7 @@ S3. Record the result in the roadmap and update any doc that still says the hub 
 
 The hub had no monitor attached, so the rescue-stick route was skipped:
 - No raw eMMC image (W1b). Take a fresh cold archive after W1 instead, once the services are stopped: the same `tar` as layer 2, verified by sha256 on both ends. It replaces the crash-consistent archive as the restore source. Expect about 17 minutes.
-- First boot into the new kernel as a GRUB one-shot, so a failure returns to the old kernel on its own. Before W6 set `GRUB_DEFAULT=saved` and `GRUB_CMDLINE_LINUX_DEFAULT` with `panic=10` in `/etc/default/grub`, run `update-grub`, then `grub-set-default` for the old 6.1 entry and `grub-reboot` for the new 6.12 entry. A hang or panic reboots after 10 seconds into 6.1.
+- First boot into the new kernel as a GRUB one-shot, so a kernel panic returns to the old kernel on its own. Before W6 set `GRUB_DEFAULT=saved` and `GRUB_CMDLINE_LINUX_DEFAULT` with `panic=10` in `/etc/default/grub`, run `update-grub`, then `grub-set-default` for the old 6.1 entry and `grub-reboot` for the new 6.12 entry. A kernel panic reboots after 10 seconds, the one-shot is already spent, so the default 6.1 entry boots on its own. A hang does not panic, so the owner must power-cycle the hub, which then boots 6.1.
 - After a good boot restore `/etc/default/grub` (`GRUB_DEFAULT=0`, `quiet`), run `update-grub` and drop the `panic=10`.
 
 ## 4. Expected downtime

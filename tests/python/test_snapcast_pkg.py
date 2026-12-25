@@ -190,6 +190,9 @@ def test_install_step_forces_a_reinstall_of_a_same_version_build():
     argv = command["argv"] if isinstance(command, dict) else command.split()
     assert argv[:2] == ["apt-get", "install"]
     assert "--reinstall" in argv
+    # The old apt deb= path used dpkg -i, which could install the pinned version
+    # over a newer one; plain apt-get install refuses a downgrade.
+    assert "--allow-downgrades" in argv
     assert "-y" in argv
     assert any(str(a).endswith("{{ snapcast_pkg_name }}.deb") for a in argv)
 
