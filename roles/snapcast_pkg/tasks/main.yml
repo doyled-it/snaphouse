@@ -102,8 +102,21 @@
       until: snapcast_pkg_download is succeeded
 
     - name: Install the package and its dependencies for {{ snapcast_pkg_name }}
-      ansible.builtin.apt:
-        deb: "{{ snapcast_pkg_tmp.path }}/{{ snapcast_pkg_name }}.deb"
+      # Not ansible.builtin.apt with deb=: that module skips a .deb whose Version
+      # is already installed, so the wrong codename build (same Version, other
+      # libflac) would stay. --reinstall replaces it, and still installs when the
+      # package is absent or a different version. This block only runs when the
+      # build needs replacing, so the task always counts as a change.
+      ansible.builtin.command:
+        argv:
+          - apt-get
+          - install
+          - --reinstall
+          - -y
+          - "{{ snapcast_pkg_tmp.path }}/{{ snapcast_pkg_name }}.deb"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      changed_when: true
   always:
     - name: Remove the download directory for {{ snapcast_pkg_name }}
       ansible.builtin.file:
