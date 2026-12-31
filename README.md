@@ -173,3 +173,7 @@ even when you add files over the share directly.
 one done, cover its full cross-repo surface (API contract, config/env, deploy,
 docs). Start cross-repo work from the hub repo with the siblings cloned. See the
 hub's `docs/cross-repo-features.md` and `CONTRIBUTING.md`.
+
+## License
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE). The bundled Instrument Sans fonts keep their own license, the SIL Open Font License 1.1 (`roles/room_picker/files/site/fonts/OFL.txt`).
