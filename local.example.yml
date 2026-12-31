@@ -23,6 +23,15 @@
 # AirPlay and the stream names are unchanged.
 # bt_receive_alias: "Living Room Speaker"
 
+# Hub only. The Cloudflare Access verifier (hub_access role) needs the Access team domain and
+# the application's AUD tag. Both are required on the hub: without them the apply stops early
+# with a message naming the missing key, the hub keeps the last good commit, and the tunnel
+# never accepts a sign-in. Domain ends in .cloudflareaccess.com; AUD is 64 lowercase hex
+# characters. Take both from the Access application in the Cloudflare dashboard. These lines
+# are placeholders; a value in this file wins over any other source.
+# access_team_domain: "your-team.cloudflareaccess.com"
+# access_aud: "<64 lowercase hex characters>"
+
 # Paired speaker addresses, written by `snaphouse pair speaker <name>`. Leave the
 # values empty until pairing fills them in.
 speakers:

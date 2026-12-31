@@ -5,8 +5,9 @@
 # (AGENTS.md). The origin map and the snippets the other roles include live here too, so this
 # role must come before every role that includes them (a test pins the order).
 #
-# Nothing identifying lives here: the team domain and the AUD tag are public (they appear in
-# the Access login redirect) and the allow list of people lives only in Cloudflare.
+# Nothing identifying lives here: the team domain and the AUD tag come from the hub's untracked
+# /etc/snaphouse/local.yml (checked by tasks/preflight.yml before any role runs), and the allow
+# list of people lives only in Cloudflare.
 
 - name: Create the access group
   ansible.builtin.group:

@@ -93,7 +93,7 @@ def test_reload_script_is_installed_as_the_only_reload_path():
 
 def test_script_is_installed_by_a_site_pre_task_on_the_hub_only():
     play = yaml.safe_load((REPO / "site.yml").read_text())[0]
-    pre = [t for t in play["pre_tasks"] if "include_role" in str(t)]
+    pre = [t for t in play["pre_tasks"] if "hub_contract" in str(t.get("ansible.builtin.include_role", ""))]
     (task,) = pre
     inc = task["ansible.builtin.include_role"]
     assert inc == {"name": "hub_contract", "tasks_from": "reload_script"}

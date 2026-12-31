@@ -268,9 +268,13 @@ reaches the hub through the tunnel even at home, so the hub now verifies the Acc
 
 - **Verifier.** `snaphouse-access` (`lib/snaphouse/accessverify.py`, role `hub_access`, hub only,
   port `access_port` 8788) is a stdlib loopback service. RS256 only, the whole encoded message is
-  compared, `iss`, `aud` and `exp` required, 60 s of skew. The team domain and the AUD tag are
-  public and live in `vars/all.yml`; the allow list of people lives only in Cloudflare, so the repo
-  holds no email. Keys are cached 1 h, refetched on an unknown `kid` at most once a minute, kept up
+  compared, `iss`, `aud` and `exp` required, 60 s of skew. The team domain and the AUD tag
+  (`access_team_domain`, `access_aud`) live only in the hub's untracked `/etc/snaphouse/local.yml` (placeholders in
+  `local.example.yml`), never in the repo; the allow list of people lives only in Cloudflare, so the repo holds no
+  email. `site.yml` runs `roles/hub_access/tasks/preflight.yml` in `pre_tasks` for any host with `hub_access`: a missing or
+  malformed key fails the apply before any role runs (the hub keeps the last good commit; the message names the key and
+  never prints a value), and the verifier refuses to start on a malformed one. `tests/python/test_access_role.py` fails if a
+  real-looking team domain or a 64 hex `access_aud` appears in `vars/` or the example. Keys are cached 1 h, refetched on an unknown `kid` at most once a minute, kept up
   to 24 h when a refresh fails, then it fails closed. No token and no claim is logged.
 - **nginx.** `$snaphouse_origin_base` is the old home-or-tunnel rule. `$snaphouse_origin` is
   `member` only when the base is `tunnel` and `$snaphouse_member` is `1`, which comes from the

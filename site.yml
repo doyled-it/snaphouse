@@ -35,6 +35,16 @@
       tags:
         - always
 
+    # A host that runs the Access verifier needs its team domain and AUD tag from local.yml.
+    # Checked here, before any role runs, so a missing value never leaves a half-applied hub.
+    - name: Check the Access settings in local.yml
+      ansible.builtin.include_role:
+        name: hub_access
+        tasks_from: preflight
+      when: "'hub_access' in snaphouse_hosts[snaphouse_host].roles"
+      tags:
+        - always
+
     # The hub's only nginx reload path must exist before any role can flush a reload handler
     # (selfupdate flushes handlers mid-play, after web has notified Reload nginx).
     - name: Install the hub nginx reload script before any role can reload nginx

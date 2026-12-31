@@ -34,6 +34,12 @@ apt-get install -y -qq git ansible-core python3 curl openssl >/dev/null
 # Placeholder local settings, the same shape bootstrap.sh would write.
 mkdir -p /etc/snaphouse
 cp /repo/local.example.yml /etc/snaphouse/local.yml
+# The hub also needs its two Access settings from local.yml (the apply stops without them).
+# Made-up values: the real ones are the household's and never appear in the repo.
+cat >> /etc/snaphouse/local.yml <<'ACCESS'
+access_team_domain: "example-team.cloudflareaccess.com"
+access_aud: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ACCESS
 
 # A stub nightstand repo so the nightstand bootstrap stays hermetic here: the
 # nightstand host's clone points at this instead of reaching out to GitHub. Its

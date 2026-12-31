@@ -1041,7 +1041,10 @@ token is valid when it is at most 8 KB, `alg` is exactly `RS256`, its `kid` is i
 set (`https://<team domain>/cdn-cgi/access/certs`), the signature checks, `iss` equals
 `https://<team domain>`, `aud` (string or list) holds the application's AUD tag, `exp` is present
 and not past, and `nbf`, when present, is not ahead (60 s of skew). The team domain and AUD tag
-are in `vars/all.yml` (`access_team_domain`, `access_aud`); both are public.
+come from the hub's untracked `/etc/snaphouse/local.yml` (`access_team_domain`, `access_aud`),
+never from the repo. `site.yml` checks both (shape only) in `pre_tasks` before any role runs; a
+missing or malformed value stops the apply with a message naming the key, and the verifier
+itself refuses to start with a malformed value. No other repo reads either key.
 
 *Who gets what.* Every consumer treats `member` like `home`: snaphouse `artadmin` (panel
 settings), `boardpreview`, `musicservice`, `boards` (calendars, feed status, feed post) and

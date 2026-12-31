@@ -30,6 +30,8 @@ harness="${here}/one_address_harness.py"
 vars_json="$(python3 - <<'PY'
 import json, yaml
 v = yaml.safe_load(open("/repo/vars/all.yml"))
+local = yaml.safe_load(open("/etc/snaphouse/local.yml"))
+v.update({k: local[k] for k in ("access_team_domain", "access_aud")})
 print(json.dumps({k: v[k] for k in ("access_port", "access_team_domain", "access_aud", "homebody_api_port")}))
 PY
 )"
