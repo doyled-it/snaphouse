@@ -25,7 +25,7 @@ the last-good commit if the apply or verify fails.
 - **No em dashes** in code, comments, docs, commit messages, or UI text.
 - **No inbound access from the internet, except one tunnel.** No port forwards
   and no cloud-hosted control. The single exception is one Cloudflare Tunnel
-  behind Cloudflare Access (email one-time PIN, the two household users only). It
+  behind Cloudflare Access (approved users only). It
   may reach only the web server on the hub, never another port or machine. The one
   planned exception, once the Forgejo issue in the homelab repo lands: Forgejo's SSH on the
   LAN (port 2222) is reached remotely with `cloudflared access ssh` behind Access. It is
@@ -51,7 +51,7 @@ the last-good commit if the apply or verify fails.
   (`on.dcl.csa-iot.org`) and GitHub (`api.github.com` and
   `raw.githubusercontent.com`, the project-chip development certificates);
   the hub also fetches the Access team's public signing keys from
-  `curly-poetry-9741.cloudflareaccess.com` (GET `/cdn-cgi/access/certs`, https, no redirects,
+  its `cloudflareaccess.com` team domain (GET `/cdn-cgi/access/certs`, https, no redirects,
   at most once an hour);
   the hub also pulls its pinned AirPlay 2 receiver image from Docker Hub
   (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`);
@@ -261,10 +261,10 @@ stale pairing removed once so its next try in the same window succeeds
 
 ## One address for the house page
 
-`https://house.doyled-it.com` behaves the same at home and away for the two people signed in
+The house's public address behaves the same at home and away for people signed in
 through Cloudflare Access (design: `docs/superpowers/specs/2026-12-09-one-address-design.md`,
-contract in `docs/cross-repo-features.md`, "Request origin"). The phone's VPN means the hub
-sees tunnel requests even at home, so the hub now verifies the Access token itself.
+contract in `docs/cross-repo-features.md`, "Request origin"). A phone with a VPN on
+reaches the hub through the tunnel even at home, so the hub now verifies the Access token itself.
 
 - **Verifier.** `snaphouse-access` (`lib/snaphouse/accessverify.py`, role `hub_access`, hub only,
   port `access_port` 8788) is a stdlib loopback service. RS256 only, the whole encoded message is
