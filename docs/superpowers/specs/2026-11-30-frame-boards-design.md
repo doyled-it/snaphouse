@@ -7,10 +7,9 @@ the owner approved as part of the whole. **Builder's call** marks what the build
 
 ## Intent
 
-The house has two e-ink frames (Bedroom on host `nightstand`, Office on host `office`), each an
+The house has two e-ink frames in different rooms, each an
 Inky Impression 7.3" Spectra 6. Today they rotate art and can show weather, now playing and a
-ballgame. The owner works at the Office desk most weekdays, runs personal Claude Code projects
-and 3D prints, and wants the frame to become a glanceable status board at those times: a board
+ballgame. The owner wants a frame to become a glanceable status board at chosen times: a board
 built from blocks they choose, shown when they choose, without the frame flashing all day.
 
 Separately (roadmap `per-frame-gallery`), each frame should rotate its own art folders, and the
@@ -245,7 +244,7 @@ Level 1's calls (marked so the owner can check them at approval):
    approval; the printer is not touched by the build.
 
 10. **Refresh (Owner, 2026-11-30, supersedes the gap and redraw key parts of section 3).** Measured on
-    the Office frame, a full redraw takes 30.5 s at NORMAL speed and a partial one takes as long, but
+    one frame, a full redraw takes 30.5 s at NORMAL speed and a partial one takes as long, but
     only its region changes. So a tile redraws by partial refresh at NORMAL speed when that one
     block's shown value changes. The whole board redraws at window start and every 3 hours to clear
     ghosting. The default gap is 5 minutes per redraw, tile or full (range 5 to 60 step 5; stored
@@ -279,7 +278,7 @@ frames.
 
 ## Done when
 
-- The owner has a scheduled board on the Office frame showing all eight block types with real
+- The owner has a scheduled board on one frame showing all eight block types with real
   data, redrawing no more often than the gap except for the two urgent events.
 - Each frame rotates its own folders; the Gallery home shows both frames' current pieces.
 - Outside board windows, each frame behaves as today.

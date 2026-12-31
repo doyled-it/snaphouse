@@ -4,8 +4,8 @@ Date: 2026-12-09. Owner approved the direction in the level 1 session ("Yes, pla
 
 ## Why
 
-The owner keeps Proton VPN on at all times, which takes the phone's only VPN slot (so Tailscale is
-out). With Proton on, the phone reaches the hub through the Cloudflare tunnel even at home, and the
+A phone has one VPN slot, and a VPN app that uses it rules out a second one for reaching the house.
+With such a VPN on, the phone reaches the hub through the Cloudflare tunnel even at home, and the
 hub treats every tunnel request as untrusted: music control, board edits, calendars, live preview
 and other writes are refused, and some links point at `house.local`. The owner finds the
 home/away split annoying and asked for native apps; native apps would hit the same refusals, so
@@ -13,7 +13,7 @@ the fix is on the hub.
 
 ## Goal
 
-`https://house.doyled-it.com` behaves the same at home and away for people signed in through
+The house's public address behaves the same at home and away for people signed in through
 Cloudflare Access. `http://house.local` on the LAN keeps working as today.
 
 ## Non-goals
@@ -32,12 +32,11 @@ Cloudflare Access. `http://house.local` on the LAN keeps working as today.
 1. **Verified origin.** Add a third value of `X-Snaphouse-Origin`: `member`. nginx keeps computing
    `home` exactly as today. For a request with Cloudflare headers, nginx asks a small new hub
    service (`auth_request`) to verify `Cf-Access-Jwt-Assertion`: RS256 signature against the team's
-   keys at `https://curly-poetry-9741.cloudflareaccess.com/cdn-cgi/access/certs` (cached, refetched
+   keys at `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` (cached, refetched
    on an unknown `kid`, fail closed when unreachable and nothing cached), `aud` equal to the Access
    app's AUD tag, `iss` equal to the team domain, `exp`/`nbf` valid with small skew. Verified means
-   `member`; anything else stays `tunnel`. Team domain and AUD go in `vars/all.yml` (both are public:
-   they appear in the login redirect). AUD:
-   `bfb2a74dd6653ba43f0d75b82507ce70ad8759e7e9622653d997cdfeb90dc914`.
+   `member`; anything else stays `tunnel`. The team domain and AUD are configuration, not part of
+   this document.
 2. **Allow list lives in Cloudflare.** Access only issues tokens to people its policy allows, so the
    hub checks the token, not emails. No emails in the repo.
 3. **Services treat `member` like `home`** in every consumer of the origin header: snaphouse
@@ -48,14 +47,14 @@ Cloudflare Access. `http://house.local` on the LAN keeps working as today.
      `Cf-Access-Authenticated-User-Email` check, so it gets stricter, not looser.
    - "Count this phone as home" stays `home` only (it needs the phone's LAN address to find its
      Wi-Fi MAC). The page says so in one plain sentence when it is refused.
-4. **Page.** Links and hints that send people to `house.local` point to `https://house.doyled-it.com`
+4. **Page.** Links and hints that send people to `house.local` point to the public address
    instead (the remote hint added in snaphouse #174 included). "Only works on the home Wi-Fi" copy
    shows only when the hub really refuses (a `tunnel` request).
 5. **Port.** The verifier takes the next free hub port, 8788 (check `vars/all.yml` first).
 
 ## Owner tasks (level 1 asks; not code)
 
-- Confirm the Access policy allows only the two household emails, and both email accounts have 2FA.
+- Review the Access policy and the sign-in security of the accounts it allows.
 - Pick an Access session length (suggest 1 month).
 
 ## Left to the builder
