@@ -34,6 +34,12 @@ apt-get install -y -qq git ansible-core python3 >/dev/null
 # them verbatim (it feeds smbpasswd on stdin, no shell interpolation).
 mkdir -p /etc/snaphouse
 cp /repo/local.example.yml /etc/snaphouse/local.yml
+# The hub also needs its two Access settings from local.yml (the apply stops without them).
+# Made-up values: the real ones are the household's and never appear in the repo.
+cat >> /etc/snaphouse/local.yml <<'ACCESS'
+access_team_domain: "example-team.cloudflareaccess.com"
+access_aud: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ACCESS
 
 pw1='Qu"x$y`z\1'
 pw2='Nu"w$v`t\2'
