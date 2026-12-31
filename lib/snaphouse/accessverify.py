@@ -28,6 +28,7 @@ import hmac
 import json
 import logging
 import math
+import re
 import ssl
 import sys
 import threading
@@ -327,6 +328,10 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+TEAM_DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com")
+AUD_RE = re.compile(r"[0-9a-f]{64}")
+
+
 def make_server(app: AccessApp, host: str, port: int) -> ThreadingHTTPServer:
     handler = type("Handler", (_Handler,), {"app": app})
     return ThreadingHTTPServer((host, port), handler)
@@ -340,6 +345,14 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--aud", required=True, help="the Access application's AUD tag")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # Defense in depth behind the apply-time preflight: never serve with a malformed team or
+    # AUD. The message names the flag only, never the value.
+    if not TEAM_DOMAIN_RE.fullmatch(args.team_domain):
+        print("snaphouse-access: --team-domain is malformed", file=sys.stderr)
+        return 2
+    if not AUD_RE.fullmatch(args.aud):
+        print("snaphouse-access: --aud is malformed", file=sys.stderr)
+        return 2
     url = f"https://{args.team_domain}/cdn-cgi/access/certs"
     store = KeyStore(lambda: fetch_jwks(url))
     verifier = Verifier(store, issuer=f"https://{args.team_domain}", audience=args.aud)

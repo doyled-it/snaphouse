@@ -1,0 +1,35 @@
+---
+# Checks the two per-machine Access settings before anything on the hub changes. site.yml runs
+# this in pre_tasks (after /etc/snaphouse/local.yml is loaded) for a host that applies hub_access,
+# so a missing or malformed value stops the apply before any role has run: the hub is never
+# half-applied, the self-update falls back to the last good commit, and nothing ever renders a
+# verifier unit that would accept a token for the wrong team. The conditions test shape only and
+# the messages never print a value.
+
+- name: Check access_team_domain is set in /etc/snaphouse/local.yml
+  ansible.builtin.assert:
+    that:
+      - access_team_domain is defined
+      - access_team_domain is string
+      - access_team_domain is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$')
+    quiet: true
+    fail_msg: >-
+      access_team_domain is missing or malformed. Add it to /etc/snaphouse/local.yml on this
+      machine as access_team_domain: "<team>.cloudflareaccess.com" (see local.example.yml),
+      then the next update applies.
+  tags:
+    - always
+
+- name: Check access_aud is set in /etc/snaphouse/local.yml
+  ansible.builtin.assert:
+    that:
+      - access_aud is defined
+      - access_aud is string
+      - access_aud is match('^[0-9a-f]{64}$')
+    quiet: true
+    fail_msg: >-
+      access_aud is missing or malformed. Add it to /etc/snaphouse/local.yml on this machine
+      as access_aud: "<64 lowercase hex characters>" (see local.example.yml), then the next
+      update applies.
+  tags:
+    - always
