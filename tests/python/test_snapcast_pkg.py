@@ -159,3 +159,46 @@ def test_correct_build_is_left_alone_on_both_releases():
 def test_absent_or_old_version_is_installed():
     assert _needs_install("bookworm", "", "")
     assert _needs_install("bookworm", "0.31.0-1", "libflac12 (>= 1.3.0)")
+
+
+# ---------------------------------------------------------------------------
+# The wrong-build case has the same Version as the installed package, and
+# ansible.builtin.apt with deb= skips a .deb whose Version is already installed
+# (seen on the hub after the Debian 13 upgrade: the trixie .deb downloaded, the
+# install reported ok, and the bookworm build stayed). The install step must
+# force a reinstall.
+
+
+def _install_step() -> dict:
+    tasks = yaml.safe_load(ROLE_TASKS.read_text())
+    for task in tasks:
+        if task.get("name", "").startswith("Install the pinned release of"):
+            for inner in task["block"]:
+                if inner.get("name", "").startswith("Install the package and its dependencies"):
+                    return inner
+    raise AssertionError("install step not found in the install block")
+
+
+def test_install_step_forces_a_reinstall_of_a_same_version_build():
+    step = _install_step()
+    assert "ansible.builtin.apt" not in step, (
+        "apt deb= skips a .deb whose Version is already installed, so a wrong "
+        "codename build with the same Version would stay"
+    )
+    command = step.get("ansible.builtin.command")
+    assert command is not None, "the install step must run apt-get itself"
+    argv = command["argv"] if isinstance(command, dict) else command.split()
+    assert argv[:2] == ["apt-get", "install"]
+    assert "--reinstall" in argv
+    # The old apt deb= path used dpkg -i, which could install the pinned version
+    # over a newer one; plain apt-get install refuses a downgrade.
+    assert "--allow-downgrades" in argv
+    assert "-y" in argv
+    assert any(str(a).endswith("{{ snapcast_pkg_name }}.deb") for a in argv)
+
+
+def test_install_step_reports_changed_and_is_non_interactive():
+    step = _install_step()
+    assert step.get("changed_when") is True or step.get("changed_when") == "true"
+    env = step.get("environment", {})
+    assert env.get("DEBIAN_FRONTEND") == "noninteractive"
